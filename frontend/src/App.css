@@ -1,0 +1,173 @@
+.container {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 32px 16px;
+}
+
+.title {
+  font-size: 28px;
+  margin: 0 0 24px;
+}
+
+.status {
+  color: #666;
+  padding: 16px 0;
+}
+.status--error {
+  color: #c0392b;
+}
+
+/* 合計サマリー */
+.summary {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.summary__item {
+  flex: 1;
+  background: #fff;
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.summary__label {
+  font-size: 13px;
+  color: #888;
+}
+.summary__amount {
+  font-size: 26px;
+  font-weight: 700;
+}
+.summary__per {
+  font-size: 12px;
+  color: #aaa;
+}
+
+/* 一覧カード */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  align-items: center;
+  gap: 16px;
+}
+.card__actions {
+  display: flex;
+  gap: 6px;
+}
+.card__name {
+  font-weight: 600;
+}
+.card__price {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.card__price small {
+  font-weight: 400;
+  color: #999;
+  margin-left: 2px;
+}
+.card__next {
+  font-size: 13px;
+  color: #888;
+  white-space: nowrap;
+}
+
+/* ヘッダー（タイトル＋追加ボタン） */
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+}
+.header .title {
+  margin: 0;
+}
+
+/* ボタン共通 */
+.btn {
+  border: 1px solid #d0d0d5;
+  background: #fff;
+  color: #333;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.btn:hover {
+  background: #f0f0f3;
+}
+.btn--primary {
+  background: #2f6df6;
+  border-color: #2f6df6;
+  color: #fff;
+}
+.btn--primary:hover {
+  background: #245ad6;
+}
+.btn--sm {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.btn--danger {
+  color: #c0392b;
+  border-color: #e0b4ae;
+}
+.btn--danger:hover {
+  background: #fbeae8;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 追加・編集フォーム */
+.form {
+  background: #fff;
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  margin-bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form__title {
+  font-size: 18px;
+  margin: 0 0 4px;
+}
+.form__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #555;
+}
+.form__row input,
+.form__row select {
+  font-size: 15px;
+  padding: 8px 10px;
+  border: 1px solid #d0d0d5;
+  border-radius: 8px;
+}
+.form__error {
+  color: #c0392b;
+  font-size: 13px;
+  margin: 0;
+}
+.form__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
