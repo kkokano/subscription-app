@@ -24,6 +24,7 @@ MAX_PRICE = 9_999_999
 MAX_NAME_LENGTH = 100
 MAX_MEMO_LENGTH = 1000
 MAX_CATEGORY_LENGTH = 50
+MAX_REASON_LENGTH = 200
 UNCATEGORIZED = "未分類"  # カテゴリが空のものを、画面でこう表示する
 SOON_DAYS = 7  # 更新日がこの日数以内なら「もうすぐ更新」（当日は「本日更新」）と表示する
 
@@ -47,12 +48,16 @@ def close_db(error=None):
         db.close()
 
 
-def add_category_column(db):
-    """カテゴリの列がない古いデータベースに、列を追加する。登録済みのものは空（未分類）になる。"""
+def add_missing_columns(db):
+    """古いデータベースに、あとから増えた列を追加する。
+
+    登録済みのものは空文字になる（カテゴリは「未分類」、解約日は「契約中」の意味）。
+    """
     columns = [row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")]
-    if "category" not in columns:
-        db.execute("ALTER TABLE subscriptions ADD COLUMN category TEXT NOT NULL DEFAULT ''")
-        db.commit()
+    for column in ["category", "cancelled_date", "cancel_reason"]:
+        if column not in columns:
+            db.execute(f"ALTER TABLE subscriptions ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    db.commit()
 
 
 def get_categories():
@@ -150,6 +155,30 @@ def read_form():
 
     if len(values["memo"]) > MAX_MEMO_LENGTH:
         errors.append(f"メモは{MAX_MEMO_LENGTH}文字以内で入力してください。")
+
+    return values, errors
+
+
+def read_cancel_form(today):
+    """解約のフォームの入力を読み取り、（入力された値, エラー文のリスト）を返す。"""
+    values = {
+        "cancelled_date": request.form.get("cancelled_date", ""),
+        "cancel_reason": request.form.get("cancel_reason", "").strip(),
+    }
+    errors = []
+
+    try:
+        cancelled_date = date.fromisoformat(values["cancelled_date"])
+    except ValueError:
+        errors.append("解約日を正しい日付で入力してください。")
+    else:
+        values["cancelled_date"] = cancelled_date.isoformat()
+        # 記録するとすぐ合計から外れるので、まだ来ていない日付は受け付けない
+        if cancelled_date > today:
+            errors.append("解約日は今日までの日付で入力してください。")
+
+    if len(values["cancel_reason"]) > MAX_REASON_LENGTH:
+        errors.append(f"理由は{MAX_REASON_LENGTH}文字以内で入力してください。")
 
     return values, errors
 
@@ -277,6 +306,13 @@ def render_form(title, values, errors):
     )
 
 
+def render_cancel_form(subscription, values, errors, today):
+    """解約日と理由を入力する、解約の確認画面を表示する。"""
+    return render_template(
+        "cancel.html", subscription=subscription, values=values, errors=errors, today=today
+    )
+
+
 def create_app(database=None, get_today=date.today):
     """アプリを作る。
 
@@ -302,26 +338,38 @@ def create_app(database=None, get_today=date.today):
     app.jinja_env.globals["MAX_NAME_LENGTH"] = MAX_NAME_LENGTH
     app.jinja_env.globals["MAX_MEMO_LENGTH"] = MAX_MEMO_LENGTH
     app.jinja_env.globals["MAX_CATEGORY_LENGTH"] = MAX_CATEGORY_LENGTH
+    app.jinja_env.globals["MAX_REASON_LENGTH"] = MAX_REASON_LENGTH
     app.jinja_env.globals["UNCATEGORIZED"] = UNCATEGORIZED
 
     app.teardown_appcontext(close_db)
 
-    # 表がまだなければ作る。前からある表にカテゴリの列がなければ、追加する
+    # 表がまだなければ作る。前からある表に足りない列があれば、追加する
     with app.app_context(), app.open_resource("schema.sql") as file:
         get_db().executescript(file.read().decode("utf-8"))
-        add_category_column(get_db())
+        add_missing_columns(get_db())
 
     @app.get("/")
     def index():
-        """一覧、月額の合計、カテゴリごとの内訳。一覧は次の更新日の早い順に並べる。"""
-        subscriptions = get_db().execute("SELECT * FROM subscriptions").fetchall()
+        """契約中の一覧、月額の合計、カテゴリごとの内訳、解約済みの一覧。
+
+        契約中は次の更新日の早い順、解約済みは解約日の新しい順に並べる。
+        """
+        # 1回でまとめて取り出し、解約日が空かどうかで契約中と解約済みに分ける。
+        # この並び順は解約済みのためのもの。契約中はadd_renewal_infoで並べ直す
+        rows = get_db().execute(
+            "SELECT * FROM subscriptions ORDER BY cancelled_date DESC, id DESC"
+        ).fetchall()
+        # 合計、内訳、次の更新日は、契約中のものだけで計算する
+        active = [row for row in rows if not row["cancelled_date"]]
+        cancelled = [row for row in rows if row["cancelled_date"]]
         return render_template(
             "index.html",
-            subscriptions=add_renewal_info(subscriptions, get_today()),
-            monthly_total=calculate_monthly_total(subscriptions),
-            breakdown=calculate_category_breakdown(subscriptions),
+            subscriptions=add_renewal_info(active, get_today()),
+            cancelled=cancelled,
+            monthly_total=calculate_monthly_total(active),
+            breakdown=calculate_category_breakdown(active),
             # 年額のものが1件でもあれば、月額に換算したことを画面で説明する
-            has_yearly=any(row["cycle"] == "年額" for row in subscriptions),
+            has_yearly=any(row["cycle"] == "年額" for row in active),
         )
 
     @app.route("/new", methods=["GET", "POST"])
@@ -379,6 +427,61 @@ def create_app(database=None, get_today=date.today):
 
         db = get_db()
         db.execute("DELETE FROM subscriptions WHERE id = ?", (subscription_id,))
+        db.commit()
+        return redirect(url_for("index"))
+
+    @app.route("/<int:subscription_id>/cancel", methods=["GET", "POST"])
+    def cancel(subscription_id):
+        """解約。GETなら解約日と理由を入力する確認の画面を出し、POSTなら記録する。"""
+        subscription = get_subscription(subscription_id)
+        if subscription["cancelled_date"]:
+            # すでに解約済みなら、前の記録を上書きしないように一覧へ戻す
+            return redirect(url_for("index"))
+
+        today = get_today()
+        if request.method == "GET":
+            # 解約日には、はじめから今日の日付を入れておく
+            values = {"cancelled_date": today.isoformat(), "cancel_reason": ""}
+            return render_cancel_form(subscription, values, [], today)
+
+        values, errors = read_cancel_form(today)
+        if errors:
+            return render_cancel_form(subscription, values, errors, today), 400
+
+        db = get_db()
+        # 上で確かめたあとに別のリクエストが先に解約しても、その記録を上書きしないように、
+        # 契約中（解約日が空）のときだけ書き込む
+        db.execute(
+            """
+            UPDATE subscriptions
+            SET cancelled_date = :cancelled_date, cancel_reason = :cancel_reason
+            WHERE id = :id AND cancelled_date = ''
+            """,
+            {**values, "id": subscription_id},
+        )
+        db.commit()
+        return redirect(url_for("index"))
+
+    @app.route("/<int:subscription_id>/restore", methods=["GET", "POST"])
+    def restore(subscription_id):
+        """解約の取り消し。GETなら確認の画面を出し、POSTなら契約中に戻す。"""
+        subscription = get_subscription(subscription_id)
+        if not subscription["cancelled_date"]:
+            # 契約中のものは、取り消す記録がないので一覧へ戻す
+            return redirect(url_for("index"))
+        if request.method == "GET":
+            return render_template("restore.html", subscription=subscription)
+
+        db = get_db()
+        # 解約日を空にすると、契約中の扱いに戻る。解約と同じように、解約済みのときだけ書き込む
+        db.execute(
+            """
+            UPDATE subscriptions
+            SET cancelled_date = '', cancel_reason = ''
+            WHERE id = ? AND cancelled_date != ''
+            """,
+            (subscription_id,),
+        )
         db.commit()
         return redirect(url_for("index"))
 

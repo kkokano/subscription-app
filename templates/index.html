@@ -39,6 +39,7 @@
         <td class="memo">{{ subscription.memo }}</td>
         <td>
           <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
+          <a href="{{ url_for('cancel', subscription_id=subscription.id) }}">解約</a>
           <a href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
         </td>
       </tr>
@@ -71,7 +72,48 @@
     </tbody>
   </table>
 </div>
+{% elif cancelled %}
+<p>契約中のサブスクはありません。</p>
 {% else %}
 <p>まだ登録がありません。</p>
+{% endif %}
+
+{% if cancelled %}
+<h2>解約済み</h2>
+<p class="note">解約日の新しい順です。月額の合計と内訳には入りません。</p>
+<div class="table-wrap">
+  <table class="cancelled">
+    <thead>
+      <tr>
+        <th>名前</th>
+        <th>カテゴリ</th>
+        <th>料金</th>
+        <th>支払い周期</th>
+        <th>解約日</th>
+        <th>理由</th>
+        <th>メモ</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for subscription in cancelled %}
+      <tr>
+        <td>{{ subscription.name }}</td>
+        <td>{{ subscription.category or UNCATEGORIZED }}</td>
+        <td class="price">{{ "{:,}".format(subscription.price) }}円</td>
+        <td>{{ subscription.cycle }}</td>
+        <td>{{ subscription.cancelled_date }}</td>
+        <td class="memo">{{ subscription.cancel_reason }}</td>
+        <td class="memo">{{ subscription.memo }}</td>
+        <td>
+          <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
+          <a href="{{ url_for('restore', subscription_id=subscription.id) }}">契約中に戻す</a>
+          <a href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% endif %}
 {% endblock %}
