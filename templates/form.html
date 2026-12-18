@@ -31,6 +31,16 @@
   <input id="renewal_date" name="renewal_date" type="date" value="{{ values.renewal_date }}" aria-describedby="renewal_date_note" required>
   <p id="renewal_date_note" class="note">計算の基準になる日です。この日を過ぎると、一覧には、支払い周期で進めた「次の更新日」を表示します。</p>
 
+  <label for="category">カテゴリ（なくてもよい）</label>
+  <input id="category" name="category" list="categories" maxlength="{{ MAX_CATEGORY_LENGTH }}" value="{{ values.category }}" aria-describedby="category_note">
+  {# 登録済みのカテゴリを、入力の候補として出す #}
+  <datalist id="categories">
+    {% for category in categories %}
+    <option value="{{ category }}"></option>
+    {% endfor %}
+  </datalist>
+  <p id="category_note" class="note">自由に入力できます。空のままなら「{{ UNCATEGORIZED }}」になります。</p>
+
   <label for="memo">メモ（なくてもよい）</label>
   <textarea id="memo" name="memo" rows="3" maxlength="{{ MAX_MEMO_LENGTH }}">{{ values.memo }}</textarea>
 
