@@ -1,4 +1,4 @@
-"""登録、編集、削除、一覧のテスト。契約の内容はすべて架空のもの。"""
+"""登録、編集、削除、一覧、月額の合計のテスト。契約の内容はすべて架空のもの。"""
 
 import re
 
@@ -57,6 +57,44 @@ def test_一覧は更新日の早い順に並ぶ(client):
     page = client.get("/").text
 
     assert page.index("先の契約") < page.index("あとの契約")
+
+
+def test_月額だけの合計(client):
+    post(client, "/new", data={**SAMPLE, "price": "1200"})
+    post(client, "/new", data={**SAMPLE, "price": "500"})
+
+    page = client.get("/").text
+
+    assert "月額の合計: 1,700円" in page
+    # 年額のものがなければ、換算の説明は出さない
+    assert "月額に換算" not in page
+
+
+def test_年額は12で割って合計に入れる(client):
+    post(client, "/new", data={**SAMPLE, "price": "1200"})
+    post(client, "/new", data={**SAMPLE, "price": "5000", "cycle": "年額"})
+    post(client, "/new", data={**SAMPLE, "price": "5000", "cycle": "年額"})
+
+    page = client.get("/").text
+
+    # 1200 + 10000 ÷ 12 = 2033.33…。1件ずつ丸めると2,034円になってしまう
+    assert "月額の合計: 2,033円" in page
+    assert "12で割って月額に換算し" in page
+
+
+def test_合計の1円未満は四捨五入する(client):
+    # 1002 ÷ 12 = 83.5 なので、84円になる
+    post(client, "/new", data={**SAMPLE, "price": "1002", "cycle": "年額"})
+
+    assert "月額の合計: 84円" in client.get("/").text
+
+
+def test_登録がないときの合計は0円(client):
+    page = client.get("/").text
+
+    assert "月額の合計: 0円" in page
+    assert "月額に換算" not in page
+    assert "まだ登録がありません" in page
 
 
 @pytest.mark.parametrize(

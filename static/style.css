@@ -20,6 +20,19 @@ h1 {
   font-size: 1.5rem;
 }
 
+/* 月額の合計と、その下の説明 */
+.total {
+  margin-bottom: 0;
+  font-size: 1.25rem;
+  font-weight: bold;
+}
+
+.note {
+  margin-top: 0;
+  color: #555;
+  font-size: 0.875rem;
+}
+
 /* 画面が狭いときは、表だけを横に動かせるようにする */
 .table-wrap {
   overflow-x: auto;

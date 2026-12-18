@@ -4,6 +4,11 @@
 {% block content %}
 <p><a href="{{ url_for('new') }}">新しく登録する</a></p>
 
+<p class="total">月額の合計: {{ "{:,}".format(monthly_total) }}円</p>
+{% if has_yearly %}
+<p class="note">年額の合計を12で割って月額に換算し、1円未満を四捨五入しています。</p>
+{% endif %}
+
 {% if subscriptions %}
 <div class="table-wrap">
   <table>
