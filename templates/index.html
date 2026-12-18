@@ -2,6 +2,7 @@
 {% block title %}サブスクの一覧{% endblock %}
 
 {% block actions %}
+<a class="button secondary" href="{{ url_for('import_csv') }}">CSVインポート</a>
 <a class="button" href="{{ url_for('new') }}">新しく登録する</a>
 {% endblock %}
 

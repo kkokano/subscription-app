@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}CSVインポート{% endblock %}
+{% block content %}
+<section class="panel form-panel">
+  {% if errors %}
+  <ul class="errors" role="alert">
+    {% for error in errors %}
+    <li>{{ error }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p>ヘッダーを除いて{{ MAX_CSV_ROWS }}行までです。空行も数え、引用符で囲んだメモ内の改行は数えません。エラーは先頭から最大{{ MAX_CSV_ERRORS }}件（1行につき1件）表示します。</p>
+  <p>1行でもエラーがあれば、全件の登録を中止します。同じCSVを再登録すると重複します。</p>
+  <h2>CSVの見本（架空のデータ）</h2>
+  <pre class="csv-sample">名前,料金,周期,更新日,カテゴリ,メモ,解約日
+サンプル動画,800,月額,2026-01-15,娯楽,家族用,
+サンプル学習,6000,年額,2025-01-01,,,2025-12-01</pre>
+  <p>1行目は見本と同じヘッダーにします。料金は円単位の整数、周期は月額か年額、日付はYYYY-MM-DD形式です。更新日は2000年1月1日以降にしてください。</p>
+  <p>解約日は今日までの日付です。空欄なら契約中です。全件が契約中なら、ヘッダーと各行の解約日列を省略できます。</p>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="file">CSVファイル（UTF-8、BOM可、1 MiB以内）</label>
+    <input type="file" id="file" name="file" accept=".csv,text/csv" required>
+    <div class="form-actions">
+      <button class="button" type="submit">一括登録する</button>
+      <a class="button secondary" href="{{ url_for('index') }}">一覧に戻る</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
