@@ -1,0 +1,9 @@
+-- サブスク1件を1行で保存する表
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,          -- 名前
+    price INTEGER NOT NULL,      -- 料金（円）
+    cycle TEXT NOT NULL,         -- 支払い周期（「月額」か「年額」）
+    renewal_date TEXT NOT NULL,  -- 更新日（例: 2026-01-31）
+    memo TEXT NOT NULL           -- メモ（なければ空文字）
+);

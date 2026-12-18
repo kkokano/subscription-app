@@ -1,0 +1,200 @@
+"""登録、編集、削除、一覧のテスト。契約の内容はすべて架空のもの。"""
+
+import re
+
+import pytest
+
+from app import create_app
+
+SAMPLE = {
+    "name": "テスト動画",
+    "price": "1200",
+    "cycle": "月額",
+    "renewal_date": "2026-01-31",
+    "memo": "家族で使う",
+}
+
+
+@pytest.fixture
+def client(tmp_path):
+    """テストごとに新しいデータベースを作り、本物のデータに触らないようにする。"""
+    app = create_app(tmp_path / "test.db")
+    app.config["TESTING"] = True
+    return app.test_client()
+
+
+def read_token(page):
+    """画面のフォームに埋め込まれた、CSRF対策のトークンを取り出す。"""
+    return re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+
+
+def post(client, path, data=None, **options):
+    """ブラウザと同じように、トークンを付けて送信する。"""
+    token = read_token(client.get("/new").text)
+    return client.post(path, data={**(data or {}), "csrf_token": token}, **options)
+
+
+def test_登録がないときの一覧(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "まだ登録がありません" in response.text
+
+
+def test_登録すると一覧に出る(client):
+    assert client.get("/new").status_code == 200
+
+    response = post(client,"/new", data=SAMPLE, follow_redirects=True)
+
+    assert response.status_code == 200
+    for text in ["テスト動画", "1,200円", "月額", "2026-01-31", "家族で使う"]:
+        assert text in response.text
+
+
+def test_一覧は更新日の早い順に並ぶ(client):
+    post(client,"/new", data={**SAMPLE, "name": "あとの契約", "renewal_date": "2026-03-01"})
+    post(client,"/new", data={**SAMPLE, "name": "先の契約", "renewal_date": "2026-02-01"})
+
+    page = client.get("/").text
+
+    assert page.index("先の契約") < page.index("あとの契約")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("name", "  ", "名前を入力してください"),
+        ("name", "あ" * 101, "名前は100文字以内で"),
+        ("price", "", "料金は整数で"),
+        ("price", "12.5", "料金は整数で"),
+        ("price", "-1", "料金は0〜"),
+        ("price", "10000000", "料金は0〜"),
+        ("cycle", "週額", "支払い周期は"),
+        ("renewal_date", "", "更新日を正しい日付で"),
+        ("renewal_date", "2026-02-30", "更新日を正しい日付で"),
+    ],
+)
+def test_間違った入力は保存されない(client, field, value, message):
+    response = post(client,"/new", data={**SAMPLE, field: value})
+
+    assert response.status_code == 400
+    assert message in response.text
+    # 入力した内容はフォームに残る
+    assert "家族で使う" in response.text
+    assert "まだ登録がありません" in client.get("/").text
+
+
+def test_編集すると内容が変わる(client):
+    post(client,"/new", data=SAMPLE)
+
+    # フォームには今の内容が入っている
+    form = client.get("/1/edit").text
+    assert 'value="テスト動画"' in form
+    assert 'value="1200"' in form
+
+    changed = {**SAMPLE, "name": "テスト音楽", "price": "9800", "cycle": "年額"}
+    page = post(client,"/1/edit", data=changed, follow_redirects=True).text
+
+    assert "テスト音楽" in page
+    assert "9,800円" in page
+    assert "年額" in page
+    assert "テスト動画" not in page
+
+
+def test_編集で間違った入力をすると元の内容が残る(client):
+    post(client,"/new", data=SAMPLE)
+
+    response = post(client,"/1/edit", data={**SAMPLE, "name": ""})
+
+    assert response.status_code == 400
+    assert "テスト動画" in client.get("/").text
+
+
+def test_削除は確認してから行う(client):
+    post(client,"/new", data=SAMPLE)
+    post(client,"/new", data={**SAMPLE, "name": "残す契約"})
+
+    # 確認の画面を開いただけでは消えない
+    assert "「テスト動画」を削除しますか" in client.get("/1/delete").text
+    assert "テスト動画" in client.get("/").text
+
+    # 「削除する」を押すと、選んだものだけが消える
+    page = post(client,"/1/delete", follow_redirects=True).text
+    assert "テスト動画" not in page
+    assert "残す契約" in page
+
+
+@pytest.mark.parametrize("path", ["/999/edit", "/999/delete"])
+def test_存在しないサブスクは404になる(client, path):
+    assert client.get(path).status_code == 404
+    assert post(client,path, data=SAMPLE).status_code == 404
+
+
+def test_入力したHTMLはただの文字として表示される(client):
+    post(client,"/new", data={**SAMPLE, "name": "<script>alert(1)</script>"})
+
+    page = client.get("/").text
+
+    assert "<script>" not in page
+    assert "&lt;script&gt;" in page
+
+
+def test_上限ちょうどの長さなら保存できる(client):
+    # ブラウザは改行を \r\n で送るが、1文字として数える
+    memo = "あ" * 499 + "\r\n" + "い" * 500
+
+    response = post(client, "/new", data={**SAMPLE, "name": "名" * 100, "memo": memo})
+
+    assert response.status_code == 302
+    assert "名" * 100 in client.get("/").text
+
+
+def test_長すぎるメモは登録も編集もできない(client):
+    too_long = {**SAMPLE, "memo": "あ" * 1001}
+
+    response = post(client, "/new", data=too_long)
+    assert response.status_code == 400
+    assert "メモは1000文字以内で" in response.text
+    assert "まだ登録がありません" in client.get("/").text
+
+    post(client, "/new", data=SAMPLE)
+    assert post(client, "/1/edit", data=too_long).status_code == 400
+    assert "家族で使う" in client.get("/").text
+
+
+@pytest.mark.parametrize("path", ["/new", "/1/edit", "/1/delete"])
+def test_どのフォームにもトークンが入っている(client, path):
+    post(client, "/new", data=SAMPLE)
+
+    with client.session_transaction() as session:
+        expected = session["csrf_token"]
+
+    assert read_token(client.get(path).text) == expected
+
+
+@pytest.mark.parametrize("path", ["/new", "/1/edit", "/1/delete"])
+@pytest.mark.parametrize("token", [{}, {"csrf_token": ""}, {"csrf_token": "にせもの"}])
+def test_トークンがないか間違っていると何も変わらない(client, path, token):
+    post(client, "/new", data=SAMPLE)
+    before = client.get("/").text
+
+    # 共通のpost()を使わず、トークンなし、または偽物のトークンで送る
+    response = client.post(path, data={**SAMPLE, "name": "勝手な変更", **token})
+
+    assert response.status_code == 400
+    assert client.get("/").text == before
+
+
+def test_セッションがないと空のトークンでも送信できない(client):
+    assert client.post("/new", data={**SAMPLE, "csrf_token": ""}).status_code == 400
+    assert "まだ登録がありません" in client.get("/").text
+
+
+def test_秘密鍵は自動で作られ次の起動でも同じものを使う(tmp_path):
+    first = create_app(tmp_path / "test.db")
+    second = create_app(tmp_path / "test.db")
+    key_file = tmp_path / "secret_key"
+
+    assert len(first.config["SECRET_KEY"]) == 64
+    assert first.config["SECRET_KEY"] == second.config["SECRET_KEY"] == key_file.read_text()
+    # 本人以外は読み書きできない
+    assert key_file.stat().st_mode & 0o077 == 0

@@ -1,0 +1,75 @@
+body {
+  margin: 0;
+  color: #222;
+  font-family: sans-serif;
+  line-height: 1.6;
+}
+
+header {
+  padding: 12px 16px;
+  border-bottom: 1px solid #ccc;
+}
+
+main {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+/* 画面が狭いときは、表だけを横に動かせるようにする */
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 8px;
+  border-bottom: 1px solid #ccc;
+  text-align: left;
+  white-space: nowrap;
+}
+
+td.price {
+  text-align: right;
+}
+
+/* メモは改行をそのまま見せ、長ければ折り返す */
+td.memo {
+  min-width: 160px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+label {
+  display: block;
+  margin-top: 12px;
+}
+
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 400px;
+  padding: 8px;
+  font: inherit;
+}
+
+button {
+  padding: 8px 16px;
+  font: inherit;
+}
+
+.errors,
+.danger {
+  color: #b00020;
+}
