@@ -1,10 +1,14 @@
-"""登録、編集、削除、一覧、月額の合計のテスト。契約の内容はすべて架空のもの。"""
+"""登録、編集、削除、一覧、月額の合計、次の更新日のテスト。契約の内容はすべて架空のもの。"""
 
 import re
+from datetime import date
 
 import pytest
 
-from app import create_app
+from app import calculate_next_renewal, create_app
+
+# テストの中での「今日」。実際の日付に関係なく、いつ実行しても同じ結果になるようにする
+TODAY = date(2026, 1, 15)
 
 SAMPLE = {
     "name": "テスト動画",
@@ -18,7 +22,7 @@ SAMPLE = {
 @pytest.fixture
 def client(tmp_path):
     """テストごとに新しいデータベースを作り、本物のデータに触らないようにする。"""
-    app = create_app(tmp_path / "test.db")
+    app = create_app(tmp_path / "test.db", get_today=lambda: TODAY)
     app.config["TESTING"] = True
     return app.test_client()
 
@@ -50,13 +54,88 @@ def test_登録すると一覧に出る(client):
         assert text in response.text
 
 
-def test_一覧は更新日の早い順に並ぶ(client):
-    post(client,"/new", data={**SAMPLE, "name": "あとの契約", "renewal_date": "2026-03-01"})
-    post(client,"/new", data={**SAMPLE, "name": "先の契約", "renewal_date": "2026-02-01"})
+def test_一覧は次の更新日の早い順に並ぶ(client):
+    # 登録された日は「あとの契約」のほうが早いが、次の更新日は2026-02-10になる
+    post(client, "/new", data={**SAMPLE, "name": "あとの契約", "renewal_date": "2025-12-10"})
+    post(client, "/new", data={**SAMPLE, "name": "先の契約", "renewal_date": "2026-02-01"})
 
     page = client.get("/").text
 
     assert page.index("先の契約") < page.index("あとの契約")
+
+
+@pytest.mark.parametrize(
+    ("registered", "cycle", "today", "expected"),
+    [
+        # 今日か未来の日付は、そのまま使う
+        ("2026-01-15", "月額", "2026-01-15", "2026-01-15"),
+        ("2026-03-01", "月額", "2026-01-15", "2026-03-01"),
+        # 過去の日付は、今日以降になるまで進める
+        ("2026-01-14", "月額", "2026-01-15", "2026-02-14"),
+        ("2025-10-20", "月額", "2026-01-15", "2026-01-20"),
+        ("2025-12-10", "月額", "2025-12-11", "2026-01-10"),
+        ("2023-01-14", "年額", "2026-01-15", "2027-01-14"),
+        ("2023-01-15", "年額", "2026-01-15", "2026-01-15"),
+        # 31日の月額: 31日がない月は末日にし、31日がある月は31日に戻す
+        ("2026-01-31", "月額", "2026-02-01", "2026-02-28"),
+        ("2026-01-31", "月額", "2026-02-28", "2026-02-28"),
+        ("2026-01-31", "月額", "2026-03-01", "2026-03-31"),
+        ("2026-01-31", "月額", "2026-04-01", "2026-04-30"),
+        ("2028-01-31", "月額", "2028-02-01", "2028-02-29"),
+        # 2月29日の年額: ふつうの年は2月28日にし、うるう年は2月29日に戻す
+        ("2024-02-29", "年額", "2024-03-01", "2025-02-28"),
+        ("2024-02-29", "年額", "2027-03-01", "2028-02-29"),
+        # 2月29日の月額: 3月からは29日に戻す
+        ("2024-02-29", "月額", "2024-03-01", "2024-03-29"),
+    ],
+)
+def test_次の更新日の計算(registered, cycle, today, expected):
+    result = calculate_next_renewal(
+        date.fromisoformat(registered), cycle, date.fromisoformat(today)
+    )
+
+    assert result == date.fromisoformat(expected)
+
+
+@pytest.mark.parametrize(
+    ("renewal_date", "shown", "label"),
+    [
+        ("2026-01-15", "2026-01-15（今日）", "本日更新"),
+        ("2025-12-15", "2026-01-15（今日）", "本日更新"),  # 周期で進めた日が今日になる
+        ("2026-01-16", "2026-01-16（1日後）", "もうすぐ更新"),
+        ("2025-12-22", "2026-01-22（7日後）", "もうすぐ更新"),  # 7日後までが「もうすぐ」
+        ("2025-12-23", "2026-01-23（8日後）", None),
+    ],
+)
+def test_何日後かと更新が近いことが分かる(client, renewal_date, shown, label):
+    post(client, "/new", data={**SAMPLE, "renewal_date": renewal_date})
+
+    page = client.get("/").text
+
+    assert shown in page
+    # 当てはまる表示だけが出て、もう片方は出ない
+    for text in ["本日更新", "もうすぐ更新"]:
+        assert (text in page) == (text == label)
+    # 背景の色は、どちらの表示でも付く
+    assert ('class="soon"' in page) == (label is not None)
+
+
+@pytest.mark.parametrize("path", ["/new", "/1/edit"])
+def test_フォームに更新日の説明が出る(client, path):
+    post(client, "/new", data=SAMPLE)
+
+    page = client.get(path).text
+
+    assert "計算の基準になる日" in page
+    assert "一覧には、支払い周期で進めた「次の更新日」" in page
+
+
+def test_次の更新日を表示しても登録された日は変わらない(client):
+    post(client, "/new", data={**SAMPLE, "renewal_date": "2025-10-31"})
+
+    assert "2026-01-31（16日後）" in client.get("/").text
+    # 編集のフォームには、登録したときの日付が出る
+    assert 'value="2025-10-31"' in client.get("/1/edit").text
 
 
 def test_月額だけの合計(client):

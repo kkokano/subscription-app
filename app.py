@@ -1,5 +1,6 @@
 """サブスク管理アプリの本体。画面ごとの処理とデータベースの読み書きをまとめている。"""
 
+import calendar
 import secrets
 import sqlite3
 from datetime import date
@@ -21,6 +22,7 @@ CYCLES = ["月額", "年額"]
 MAX_PRICE = 9_999_999
 MAX_NAME_LENGTH = 100
 MAX_MEMO_LENGTH = 1000
+SOON_DAYS = 7  # 更新日がこの日数以内なら「もうすぐ更新」（当日は「本日更新」）と表示する
 
 
 # ---- データベース ----
@@ -138,11 +140,68 @@ def calculate_monthly_total(subscriptions):
     return monthly_sum + (yearly_sum + 6) // 12
 
 
+# ---- 更新日の計算 ----
+
+
+def add_months(start, months):
+    """startのmonthsか月後の日付を返す。同じ日がない月では、その月の末日にする。"""
+    # 1月を0として通し番号で数えると、年をまたぐ計算も割り算だけで済む
+    years, month_index = divmod(start.month - 1 + months, 12)
+    year = start.year + years
+    month = month_index + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(start.day, last_day))
+
+
+def calculate_next_renewal(registered_date, cycle, today):
+    """登録された更新日を支払い周期ごとに進めて、今日以降で最初の更新日を返す。
+
+    登録された日が今日か未来なら、そのまま返す。
+    同じ日がない月では、その月の末日を更新日とする。
+    - 1月31日の月額: 2月28日（うるう年は29日）、3月31日、4月30日、…
+    - 2月29日の年額: うるう年でない年は2月28日、うるう年は2月29日
+    """
+    months_per_cycle = 12 if cycle == "年額" else 1
+    next_date = registered_date
+    count = 0
+    while next_date < today:
+        count += 1
+        # 前回の更新日からではなく、いつも登録された日から数える。
+        # 前回から数えると、1月31日→2月28日→3月28日のように日がずれてしまう
+        next_date = add_months(registered_date, months_per_cycle * count)
+    return next_date
+
+
+def add_renewal_info(subscriptions, today):
+    """次の更新日と残り日数を付けて、次の更新日の早い順に並べたリストを返す。
+
+    データベースの更新日は書き換えず、一覧を開くたびに計算する。
+    """
+    rows = []
+    for subscription in subscriptions:
+        registered_date = date.fromisoformat(subscription["renewal_date"])
+        next_renewal = calculate_next_renewal(registered_date, subscription["cycle"], today)
+        days_left = (next_renewal - today).days
+        rows.append(
+            {
+                **dict(subscription),
+                "next_renewal": next_renewal,
+                "days_left": days_left,
+                "is_soon": days_left <= SOON_DAYS,
+            }
+        )
+    # 次の更新日が同じときは、登録した順（idの順）にする
+    return sorted(rows, key=lambda row: (row["next_renewal"], row["id"]))
+
+
 # ---- アプリと画面 ----
 
 
-def create_app(database=None):
-    """アプリを作る。テストのときは、databaseに別のファイルを指定する。"""
+def create_app(database=None, get_today=date.today):
+    """アプリを作る。
+
+    テストのときは、databaseに別のファイルを、get_todayに決まった日付を返す関数を指定する。
+    """
     app = Flask(__name__)
 
     if database is None:
@@ -171,13 +230,11 @@ def create_app(database=None):
 
     @app.get("/")
     def index():
-        """一覧と月額の合計。一覧は更新日の早い順に並べる。"""
-        subscriptions = get_db().execute(
-            "SELECT * FROM subscriptions ORDER BY renewal_date, id"
-        ).fetchall()
+        """一覧と月額の合計。一覧は次の更新日の早い順に並べる。"""
+        subscriptions = get_db().execute("SELECT * FROM subscriptions").fetchall()
         return render_template(
             "index.html",
-            subscriptions=subscriptions,
+            subscriptions=add_renewal_info(subscriptions, get_today()),
             monthly_total=calculate_monthly_total(subscriptions),
             # 年額のものが1件でもあれば、月額に換算したことを画面で説明する
             has_yearly=any(row["cycle"] == "年額" for row in subscriptions),
