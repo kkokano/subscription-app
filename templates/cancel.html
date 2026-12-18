@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}解約の記録{% endblock %}
+
+{% block content %}
+<p>「{{ subscription.name }}」を解約済みにしますか？ 月額の合計と内訳に入らなくなります。あとで契約中に戻せます。</p>
+<p class="note">このアプリに記録するだけです。サービスの解約手続きは、別に行ってください。</p>
+
+{% if errors %}
+<ul class="errors">
+  {% for error in errors %}
+  <li>{{ error }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <label for="cancelled_date">解約日</label>
+  <input id="cancelled_date" name="cancelled_date" type="date" max="{{ today }}" value="{{ values.cancelled_date }}" required>
+
+  <label for="cancel_reason">理由（なくてもよい）</label>
+  <input id="cancel_reason" name="cancel_reason" maxlength="{{ MAX_REASON_LENGTH }}" value="{{ values.cancel_reason }}">
+
+  <p>
+    <button type="submit">解約済みにする</button>
+    <a href="{{ url_for('index') }}">やめる</a>
+  </p>
+</form>
+{% endblock %}

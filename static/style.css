@@ -76,7 +76,12 @@ tr.soon {
   display: block;
 }
 
-/* メモは改行をそのまま見せ、長ければ折り返す */
+/* 解約済みの表は文字を灰色にして、契約中と見分けやすくする */
+.cancelled {
+  color: #555;
+}
+
+/* メモと解約の理由は、改行をそのまま見せ、長ければ折り返す */
 td.memo {
   min-width: 160px;
   white-space: pre-wrap;

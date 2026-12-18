@@ -1,4 +1,4 @@
-"""登録、編集、削除、一覧、月額の合計、次の更新日、カテゴリのテスト。契約の内容はすべて架空のもの。"""
+"""登録、編集、削除、一覧、月額の合計、次の更新日、カテゴリ、解約のテスト。契約の内容はすべて架空のもの。"""
 
 import re
 import sqlite3
@@ -241,7 +241,7 @@ def test_削除は確認してから行う(client):
     assert "残す契約" in page
 
 
-@pytest.mark.parametrize("path", ["/999/edit", "/999/delete"])
+@pytest.mark.parametrize("path", ["/999/edit", "/999/delete", "/999/cancel", "/999/restore"])
 def test_存在しないサブスクは404になる(client, path):
     assert client.get(path).status_code == 404
     assert post(client,path, data=SAMPLE).status_code == 404
@@ -279,7 +279,7 @@ def test_長すぎるメモは登録も編集もできない(client):
     assert "家族で使う" in client.get("/").text
 
 
-@pytest.mark.parametrize("path", ["/new", "/1/edit", "/1/delete"])
+@pytest.mark.parametrize("path", ["/new", "/1/edit", "/1/delete", "/1/cancel"])
 def test_どのフォームにもトークンが入っている(client, path):
     post(client, "/new", data=SAMPLE)
 
@@ -289,14 +289,16 @@ def test_どのフォームにもトークンが入っている(client, path):
     assert read_token(client.get(path).text) == expected
 
 
-@pytest.mark.parametrize("path", ["/new", "/1/edit", "/1/delete"])
+@pytest.mark.parametrize("path", ["/new", "/1/edit", "/1/delete", "/1/cancel"])
 @pytest.mark.parametrize("token", [{}, {"csrf_token": ""}, {"csrf_token": "にせもの"}])
 def test_トークンがないか間違っていると何も変わらない(client, path, token):
     post(client, "/new", data=SAMPLE)
     before = client.get("/").text
 
     # 共通のpost()を使わず、トークンなし、または偽物のトークンで送る
-    response = client.post(path, data={**SAMPLE, "name": "勝手な変更", **token})
+    # 解約の画面でも、トークンのほかは正しい入力になるように解約日も入れておく
+    data = {**SAMPLE, "name": "勝手な変更", "cancelled_date": "2026-01-10", **token}
+    response = client.post(path, data=data)
 
     assert response.status_code == 400
     assert client.get("/").text == before
@@ -458,3 +460,187 @@ def test_カテゴリの列がない古いデータベースも使える(tmp_pat
     post(client, "/1/edit", data={**SAMPLE, "category": "動画"})
     restarted = create_app(path, get_today=lambda: TODAY).test_client()
     assert read_breakdown(restarted.get("/").text) == [["動画", "1件", "1,200円", "100.0%"]]
+
+
+CANCEL = {"cancelled_date": "2026-01-10", "cancel_reason": "見なくなった"}
+
+
+def split_page(page):
+    """一覧画面を、（契約中の部分, 解約済みの部分）に分ける。"""
+    active, _, cancelled = page.partition("<h2>解約済み</h2>")
+    return active, cancelled
+
+
+def test_解約は確認してから記録する(client):
+    post(client, "/new", data=SAMPLE)
+
+    # 確認の画面には今日の日付が入っていて、開いただけでは解約にならない
+    form = client.get("/1/cancel").text
+    assert "「テスト動画」を解約済みにしますか" in form
+    assert 'value="2026-01-15"' in form
+    assert "解約済み" not in client.get("/").text
+
+    page = post(client, "/1/cancel", data=CANCEL, follow_redirects=True).text
+
+    # 契約中の一覧から、解約済みの一覧に移る
+    active, cancelled = split_page(page)
+    assert "テスト動画" not in active
+    assert "契約中のサブスクはありません" in active
+    for text in ["テスト動画", "2026-01-10", "見なくなった", "家族で使う"]:
+        assert text in cancelled
+
+
+def test_解約の理由はなくてもよく今日の日付でも記録できる(client):
+    post(client, "/new", data=SAMPLE)
+
+    assert post(client, "/1/cancel", data={"cancelled_date": "2026-01-15"}).status_code == 302
+    assert "2026-01-15" in split_page(client.get("/").text)[1]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("cancelled_date", "", "解約日を正しい日付で"),
+        ("cancelled_date", "2026-02-30", "解約日を正しい日付で"),
+        ("cancelled_date", "2026-01-16", "解約日は今日までの日付で"),
+        ("cancel_reason", "あ" * 201, "理由は200文字以内で"),
+    ],
+)
+def test_間違った入力では解約にならない(client, field, value, message):
+    post(client, "/new", data=SAMPLE)
+
+    data = {**CANCEL, field: value}
+    response = post(client, "/1/cancel", data=data)
+
+    assert response.status_code == 400
+    assert message in response.text
+    # 入力した内容はフォームに残る
+    assert f'value="{data["cancel_reason"]}"' in response.text
+    assert "解約済み" not in client.get("/").text
+
+
+def test_解約済みは合計と内訳と更新日の強調から外れる(client):
+    post(client, "/new", data={**SAMPLE, "category": "動画"})
+    # 今日が更新日で、年額のもの。契約中なら強調と換算の説明が出る
+    yearly = {"price": "12000", "cycle": "年額", "renewal_date": "2026-01-15"}
+    post(client, "/new", data={**SAMPLE, **yearly, "category": "仕事"})
+    before = client.get("/").text
+    assert "月額の合計: 2,200円" in before
+    assert "本日更新" in before
+
+    page = post(client, "/2/cancel", data=CANCEL, follow_redirects=True).text
+
+    assert "月額の合計: 1,200円" in page
+    assert "月額に換算" not in page
+    assert read_breakdown(page) == [["動画", "1件", "1,200円", "100.0%"]]
+    assert "本日更新" not in page
+    assert 'class="soon"' not in page
+
+
+def test_すべて解約すると合計は0円で内訳を出さない(client):
+    post(client, "/new", data=SAMPLE)
+
+    page = post(client, "/1/cancel", data=CANCEL, follow_redirects=True).text
+
+    assert "月額の合計: 0円" in page
+    assert "カテゴリごとの内訳" not in page
+    assert "まだ登録がありません" not in page
+
+
+def test_解約済みは解約日の新しい順に並ぶ(client):
+    post(client, "/new", data={**SAMPLE, "name": "新しい解約"})
+    post(client, "/new", data={**SAMPLE, "name": "古い解約"})
+    post(client, "/1/cancel", data={"cancelled_date": "2026-01-05"})
+    post(client, "/2/cancel", data={"cancelled_date": "2025-12-01"})
+
+    page = client.get("/").text
+
+    assert page.index("新しい解約") < page.index("古い解約")
+
+
+def test_解約を取り消すと契約中に戻る(client):
+    post(client, "/new", data=SAMPLE)
+    before = client.get("/").text
+    post(client, "/1/cancel", data=CANCEL)
+
+    # 確認の画面を開いただけでは戻らない
+    form = client.get("/1/restore").text
+    assert "「テスト動画」を契約中に戻しますか" in form
+    assert "<h2>解約済み</h2>" in client.get("/").text
+    # トークンがないときも戻らない
+    assert client.post("/1/restore").status_code == 400
+    assert "<h2>解約済み</h2>" in client.get("/").text
+
+    # 戻すと、合計や内訳も含めて、解約する前と同じ画面になる
+    assert post(client, "/1/restore", follow_redirects=True).text == before
+
+
+def test_解約済みをもう一度解約しても前の記録は変わらない(client):
+    post(client, "/new", data=SAMPLE)
+    post(client, "/1/cancel", data=CANCEL)
+    before = client.get("/").text
+
+    assert client.get("/1/cancel").status_code == 302
+    post(client, "/1/cancel", data={"cancelled_date": "2026-01-01", "cancel_reason": "別の理由"})
+
+    assert client.get("/").text == before
+
+
+def test_契約中のものは取り消しの画面を開けない(client):
+    post(client, "/new", data=SAMPLE)
+
+    assert client.get("/1/restore").status_code == 302
+
+
+def test_解約済みを編集しても解約の記録は残る(client):
+    post(client, "/new", data=SAMPLE)
+    post(client, "/1/cancel", data=CANCEL)
+
+    changed = {**SAMPLE, "name": "テスト音楽"}
+    page = post(client, "/1/edit", data=changed, follow_redirects=True).text
+
+    cancelled = split_page(page)[1]
+    for text in ["テスト音楽", "2026-01-10", "見なくなった"]:
+        assert text in cancelled
+
+
+def test_解約の列がない古いデータベースも使える(tmp_path):
+    path = tmp_path / "old.db"
+    # 機能4までの表を作り、1件入れておく
+    db = sqlite3.connect(path)
+    db.execute(
+        """
+        CREATE TABLE subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            price INTEGER NOT NULL,
+            cycle TEXT NOT NULL,
+            renewal_date TEXT NOT NULL,
+            memo TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO subscriptions (name, price, cycle, renewal_date, memo, category)
+        VALUES ('前からの契約', 1200, '月額', '2026-01-31', '残るメモ', '動画')
+        """
+    )
+    db.commit()
+    db.close()
+
+    client = create_app(path, get_today=lambda: TODAY).test_client()
+
+    # 前からの内容は残り、契約中の扱いになる
+    page = client.get("/").text
+    assert "前からの契約" in page
+    assert "解約済み" not in page
+    assert read_breakdown(page) == [["動画", "1件", "1,200円", "100.0%"]]
+
+    # 解約を記録でき、もう一度起動しても消えない
+    post(client, "/1/cancel", data=CANCEL)
+    restarted = create_app(path, get_today=lambda: TODAY).test_client()
+    cancelled = split_page(restarted.get("/").text)[1]
+    for text in ["前からの契約", "2026-01-10", "見なくなった"]:
+        assert text in cancelled
