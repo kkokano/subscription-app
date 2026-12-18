@@ -17,18 +17,23 @@
         <th>名前</th>
         <th>料金</th>
         <th>支払い周期</th>
-        <th>更新日</th>
+        <th>次の更新日</th>
         <th>メモ</th>
         <th>操作</th>
       </tr>
     </thead>
     <tbody>
       {% for subscription in subscriptions %}
-      <tr>
+      <tr {% if subscription.is_soon %}class="soon"{% endif %}>
         <td>{{ subscription.name }}</td>
         <td class="price">{{ "{:,}".format(subscription.price) }}円</td>
         <td>{{ subscription.cycle }}</td>
-        <td>{{ subscription.renewal_date }}</td>
+        <td>
+          {{ subscription.next_renewal }}（{% if subscription.days_left == 0 %}今日{% else %}{{ subscription.days_left }}日後{% endif %}）
+          {% if subscription.is_soon %}
+          <strong class="renewal-label">{% if subscription.days_left == 0 %}本日更新{% else %}もうすぐ更新{% endif %}</strong>
+          {% endif %}
+        </td>
         <td class="memo">{{ subscription.memo }}</td>
         <td>
           <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>

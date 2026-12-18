@@ -55,6 +55,16 @@ td.price {
   text-align: right;
 }
 
+/* 更新が近い行は、背景に色を付けて目立たせる */
+tr.soon {
+  background: #fff4d6;
+}
+
+/* 「本日更新」「もうすぐ更新」は日付の下の行に出し、表の横幅が広がらないようにする */
+.renewal-label {
+  display: block;
+}
+
 /* メモは改行をそのまま見せ、長ければ折り返す */
 td.memo {
   min-width: 160px;
