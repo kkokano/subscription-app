@@ -15,6 +15,7 @@
     <thead>
       <tr>
         <th>名前</th>
+        <th>カテゴリ</th>
         <th>料金</th>
         <th>支払い周期</th>
         <th>次の更新日</th>
@@ -26,6 +27,7 @@
       {% for subscription in subscriptions %}
       <tr {% if subscription.is_soon %}class="soon"{% endif %}>
         <td>{{ subscription.name }}</td>
+        <td>{{ subscription.category or UNCATEGORIZED }}</td>
         <td class="price">{{ "{:,}".format(subscription.price) }}円</td>
         <td>{{ subscription.cycle }}</td>
         <td>
@@ -39,6 +41,31 @@
           <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
           <a href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
         </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>カテゴリごとの内訳</h2>
+<p class="note">1か月あたりの金額の多い順です。四捨五入のため、足しても月額の合計や100%とぴったり合わないことがあります。</p>
+<div class="table-wrap">
+  <table class="breakdown">
+    <thead>
+      <tr>
+        <th>カテゴリ</th>
+        <th class="number">件数</th>
+        <th class="number">月額の合計</th>
+        <th class="number">割合</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in breakdown %}
+      <tr>
+        <td>{{ row.category }}</td>
+        <td class="number">{{ row.count }}件</td>
+        <td class="number">{{ "{:,}".format(row.monthly_total) }}円</td>
+        <td class="number">{{ row.percent }}%</td>
       </tr>
       {% endfor %}
     </tbody>

@@ -1,11 +1,12 @@
-"""登録、編集、削除、一覧、月額の合計、次の更新日のテスト。契約の内容はすべて架空のもの。"""
+"""登録、編集、削除、一覧、月額の合計、次の更新日、カテゴリのテスト。契約の内容はすべて架空のもの。"""
 
 import re
+import sqlite3
 from datetime import date
 
 import pytest
 
-from app import calculate_next_renewal, create_app
+from app import calculate_category_breakdown, calculate_next_renewal, create_app
 
 # テストの中での「今日」。実際の日付に関係なく、いつ実行しても同じ結果になるようにする
 TODAY = date(2026, 1, 15)
@@ -315,3 +316,145 @@ def test_秘密鍵は自動で作られ次の起動でも同じものを使う(t
     assert first.config["SECRET_KEY"] == second.config["SECRET_KEY"] == key_file.read_text()
     # 本人以外は読み書きできない
     assert key_file.stat().st_mode & 0o077 == 0
+
+
+def read_breakdown(page):
+    """一覧画面の内訳の表から、1行ごとに [カテゴリ, 件数, 月額の合計, 割合] を取り出す。"""
+    table = re.search(r'<table class="breakdown">.*?<tbody>(.*?)</tbody>', page, re.DOTALL).group(1)
+    return [
+        re.findall(r"<td[^>]*>(.*?)</td>", row)
+        for row in re.findall(r"<tr>(.*?)</tr>", table, re.DOTALL)
+    ]
+
+
+def test_カテゴリを登録して編集できる(client):
+    # 前後の空白は取り除く
+    post(client, "/new", data={**SAMPLE, "category": " 動画 "})
+
+    assert "<td>動画</td>" in client.get("/").text
+    assert 'value="動画" aria-describedby="category_note"' in client.get("/1/edit").text
+
+    changed = {**SAMPLE, "category": "娯楽"}
+    page = post(client, "/1/edit", data=changed, follow_redirects=True).text
+
+    assert "<td>娯楽</td>" in page
+    assert "<td>動画</td>" not in page
+
+
+def test_登録済みのカテゴリが重複なしで候補に出る(client):
+    for category in ["動画", "動画", "音楽", ""]:
+        post(client, "/new", data={**SAMPLE, "category": category})
+
+    for path in ["/new", "/1/edit"]:
+        datalist = re.search(r"<datalist.*?</datalist>", client.get(path).text, re.DOTALL).group()
+        options = re.findall(r'<option value="([^"]*)">', datalist)
+        assert sorted(options) == sorted(["動画", "音楽"])
+
+
+@pytest.mark.parametrize("category", ["", "  ", "未分類"])
+def test_カテゴリが未入力なら未分類になる(client, category):
+    post(client, "/new", data={**SAMPLE, "category": category})
+    # 未入力のものと「未分類」と入力したものは、同じ行にまとまる
+    post(client, "/new", data={**SAMPLE, "category": ""})
+
+    page = client.get("/").text
+    assert page.count("<td>未分類</td>") == 3  # 一覧に2行、内訳に1行
+    assert read_breakdown(page) == [["未分類", "2件", "2,400円", "100.0%"]]
+    # 編集のフォームでは空のままにする
+    assert 'value="" aria-describedby="category_note"' in client.get("/1/edit").text
+
+
+def test_長すぎるカテゴリは保存されない(client):
+    response = post(client, "/new", data={**SAMPLE, "category": "あ" * 51})
+
+    assert response.status_code == 400
+    assert "カテゴリは50文字以内で" in response.text
+    assert "あ" * 51 in response.text  # 入力した内容はフォームに残る
+    assert "まだ登録がありません" in client.get("/").text
+
+    # 上限ちょうどなら保存できる
+    assert post(client, "/new", data={**SAMPLE, "category": "あ" * 50}).status_code == 302
+
+
+def test_内訳は月額に換算して金額の多い順に並ぶ(client):
+    for category, price, cycle in [
+        ("音楽", "1000", "月額"),
+        ("仕事", "24000", "年額"),  # 月2,000円。換算しないと先頭になってしまう
+        ("動画", "4400", "月額"),
+        ("動画", "7200", "年額"),  # 月600円
+    ]:
+        data = {**SAMPLE, "category": category, "price": price, "cycle": cycle}
+        post(client, "/new", data=data)
+
+    assert read_breakdown(client.get("/").text) == [
+        ["動画", "2件", "5,000円", "62.5%"],
+        ["仕事", "1件", "2,000円", "25.0%"],
+        ["音楽", "1件", "1,000円", "12.5%"],
+    ]
+
+
+def test_内訳の年額は合計してから四捨五入する():
+    # 10000 ÷ 12 = 833.33…。1件ずつ丸めると834円になってしまう
+    rows = [{"category": "仕事", "price": 5000, "cycle": "年額"}] * 2
+
+    assert calculate_category_breakdown(rows)[0]["monthly_total"] == 833
+
+
+def test_内訳の割合は四捨五入する(client):
+    # 100 ÷ 1600 = 6.25% なので、6.3%になる（偶数丸めだと6.2%になってしまう）
+    post(client, "/new", data={**SAMPLE, "category": "動画", "price": "1500"})
+    post(client, "/new", data={**SAMPLE, "category": "音楽", "price": "100"})
+
+    assert read_breakdown(client.get("/").text) == [
+        ["動画", "1件", "1,500円", "93.8%"],
+        ["音楽", "1件", "100円", "6.3%"],
+    ]
+
+
+def test_すべて0円でも内訳を表示できる(client):
+    post(client, "/new", data={**SAMPLE, "price": "0", "category": "無料"})
+
+    assert read_breakdown(client.get("/").text) == [["無料", "1件", "0円", "0.0%"]]
+
+
+def test_登録がないときは内訳を出さない(client):
+    assert "カテゴリごとの内訳" not in client.get("/").text
+
+
+def test_カテゴリの列がない古いデータベースも使える(tmp_path):
+    path = tmp_path / "old.db"
+    # 機能3までの表を作り、1件入れておく
+    db = sqlite3.connect(path)
+    db.execute(
+        """
+        CREATE TABLE subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            price INTEGER NOT NULL,
+            cycle TEXT NOT NULL,
+            renewal_date TEXT NOT NULL,
+            memo TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO subscriptions (name, price, cycle, renewal_date, memo)
+        VALUES ('前からの契約', 1200, '月額', '2026-01-31', '残るメモ')
+        """
+    )
+    db.commit()
+    db.close()
+
+    client = create_app(path, get_today=lambda: TODAY).test_client()
+
+    # 前からの内容は残り、カテゴリは未分類になる
+    page = client.get("/").text
+    assert "前からの契約" in page
+    assert "残るメモ" in page
+    assert read_breakdown(page) == [["未分類", "1件", "1,200円", "100.0%"]]
+
+    # カテゴリを付けて保存でき、もう一度起動しても消えない
+    post(client, "/1/edit", data={**SAMPLE, "category": "動画"})
+    restarted = create_app(path, get_today=lambda: TODAY).test_client()
+    assert read_breakdown(restarted.get("/").text) == [["動画", "1件", "1,200円", "100.0%"]]

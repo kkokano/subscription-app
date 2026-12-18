@@ -20,6 +20,11 @@ h1 {
   font-size: 1.5rem;
 }
 
+h2 {
+  margin: 32px 0 0;
+  font-size: 1.25rem;
+}
+
 /* 月額の合計と、その下の説明 */
 .total {
   margin-bottom: 0;
@@ -51,8 +56,14 @@ td {
   white-space: nowrap;
 }
 
-td.price {
+td.price,
+.number {
   text-align: right;
+}
+
+/* 内訳は列が少ないので、広がりすぎないようにする */
+.breakdown {
+  max-width: 560px;
 }
 
 /* 更新が近い行は、背景に色を付けて目立たせる */

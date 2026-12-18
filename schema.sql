@@ -5,5 +5,6 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     price INTEGER NOT NULL,      -- 料金（円）
     cycle TEXT NOT NULL,         -- 支払い周期（「月額」か「年額」）
     renewal_date TEXT NOT NULL,  -- 更新日（例: 2026-01-31）
-    memo TEXT NOT NULL           -- メモ（なければ空文字）
+    memo TEXT NOT NULL,          -- メモ（なければ空文字）
+    category TEXT NOT NULL DEFAULT ''  -- カテゴリ（空文字は「未分類」）
 );

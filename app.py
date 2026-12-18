@@ -4,6 +4,7 @@ import calendar
 import secrets
 import sqlite3
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from flask import (
@@ -22,6 +23,8 @@ CYCLES = ["月額", "年額"]
 MAX_PRICE = 9_999_999
 MAX_NAME_LENGTH = 100
 MAX_MEMO_LENGTH = 1000
+MAX_CATEGORY_LENGTH = 50
+UNCATEGORIZED = "未分類"  # カテゴリが空のものを、画面でこう表示する
 SOON_DAYS = 7  # 更新日がこの日数以内なら「もうすぐ更新」（当日は「本日更新」）と表示する
 
 
@@ -42,6 +45,22 @@ def close_db(error=None):
     db = g.pop("db", None)
     if db is not None:
         db.close()
+
+
+def add_category_column(db):
+    """カテゴリの列がない古いデータベースに、列を追加する。登録済みのものは空（未分類）になる。"""
+    columns = [row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")]
+    if "category" not in columns:
+        db.execute("ALTER TABLE subscriptions ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+        db.commit()
+
+
+def get_categories():
+    """登録済みのカテゴリを、重複なしのリストで返す。フォームの入力候補に使う。"""
+    rows = get_db().execute(
+        "SELECT DISTINCT category FROM subscriptions WHERE category != '' ORDER BY category"
+    )
+    return [row["category"] for row in rows]
 
 
 def get_subscription(subscription_id):
@@ -93,6 +112,7 @@ def read_form():
         "price": request.form.get("price", "").strip(),
         "cycle": request.form.get("cycle", ""),
         "renewal_date": request.form.get("renewal_date", ""),
+        "category": request.form.get("category", "").strip(),
         # ブラウザは改行を2文字（\r\n）で送るので、1文字にそろえてから数える
         "memo": request.form.get("memo", "").replace("\r\n", "\n").strip(),
     }
@@ -122,6 +142,12 @@ def read_form():
     except ValueError:
         errors.append("更新日を正しい日付で入力してください。")
 
+    if values["category"] == UNCATEGORIZED:
+        # 「未分類」と入力されたときも、未入力と同じ空文字で保存する
+        values["category"] = ""
+    if len(values["category"]) > MAX_CATEGORY_LENGTH:
+        errors.append(f"カテゴリは{MAX_CATEGORY_LENGTH}文字以内で入力してください。")
+
     if len(values["memo"]) > MAX_MEMO_LENGTH:
         errors.append(f"メモは{MAX_MEMO_LENGTH}文字以内で入力してください。")
 
@@ -138,6 +164,48 @@ def calculate_monthly_total(subscriptions):
     # 1件ずつ丸めると誤差がたまるので、年額は全部足してから12で割る。
     # 先に6（12の半分）を足して切り捨てると、1円未満の四捨五入になる
     return monthly_sum + (yearly_sum + 6) // 12
+
+
+def calculate_yearly_cost(subscriptions):
+    """1年あたりの料金の合計（円）を返す。割り算がないので、丸めずに正確に比べられる。"""
+    return sum(
+        row["price"] * 12 if row["cycle"] == "月額" else row["price"] for row in subscriptions
+    )
+
+
+def calculate_percent(part, total):
+    """partがtotalに占める割合（%）を、小数第2位で四捨五入して返す。"""
+    if total == 0:
+        # 全部が0円のときは、0で割らないように0%とする
+        return Decimal("0.0")
+    # 小数の書式（:.1f）で丸めると6.25が6.2になるので、Decimalで四捨五入する
+    return (Decimal(part * 100) / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+
+def calculate_category_breakdown(subscriptions):
+    """カテゴリごとの件数、月額の合計、全体に占める割合（%）を、金額の多い順のリストで返す。"""
+    # カテゴリの名前ごとに、サブスクを分ける
+    groups = {}
+    for subscription in subscriptions:
+        category = subscription["category"] or UNCATEGORIZED
+        groups.setdefault(category, []).append(subscription)
+
+    total_cost = calculate_yearly_cost(subscriptions)
+    breakdown = []
+    for category, rows in groups.items():
+        # 順番と割合は、月額に丸める前の1年あたりの料金で計算する
+        yearly_cost = calculate_yearly_cost(rows)
+        breakdown.append(
+            {
+                "category": category,
+                "count": len(rows),
+                "monthly_total": calculate_monthly_total(rows),
+                "yearly_cost": yearly_cost,
+                "percent": calculate_percent(yearly_cost, total_cost),
+            }
+        )
+    # 金額が同じときは、カテゴリの名前の順にする
+    return sorted(breakdown, key=lambda row: (-row["yearly_cost"], row["category"]))
 
 
 # ---- 更新日の計算 ----
@@ -197,6 +265,18 @@ def add_renewal_info(subscriptions, today):
 # ---- アプリと画面 ----
 
 
+def render_form(title, values, errors):
+    """登録と編集で共通のフォームを表示する。"""
+    return render_template(
+        "form.html",
+        title=title,
+        values=values,
+        errors=errors,
+        cycles=CYCLES,
+        categories=get_categories(),
+    )
+
+
 def create_app(database=None, get_today=date.today):
     """アプリを作る。
 
@@ -221,21 +301,25 @@ def create_app(database=None, get_today=date.today):
     app.jinja_env.globals["csrf_token"] = get_csrf_token
     app.jinja_env.globals["MAX_NAME_LENGTH"] = MAX_NAME_LENGTH
     app.jinja_env.globals["MAX_MEMO_LENGTH"] = MAX_MEMO_LENGTH
+    app.jinja_env.globals["MAX_CATEGORY_LENGTH"] = MAX_CATEGORY_LENGTH
+    app.jinja_env.globals["UNCATEGORIZED"] = UNCATEGORIZED
 
     app.teardown_appcontext(close_db)
 
-    # 表がまだなければ作る
+    # 表がまだなければ作る。前からある表にカテゴリの列がなければ、追加する
     with app.app_context(), app.open_resource("schema.sql") as file:
         get_db().executescript(file.read().decode("utf-8"))
+        add_category_column(get_db())
 
     @app.get("/")
     def index():
-        """一覧と月額の合計。一覧は次の更新日の早い順に並べる。"""
+        """一覧、月額の合計、カテゴリごとの内訳。一覧は次の更新日の早い順に並べる。"""
         subscriptions = get_db().execute("SELECT * FROM subscriptions").fetchall()
         return render_template(
             "index.html",
             subscriptions=add_renewal_info(subscriptions, get_today()),
             monthly_total=calculate_monthly_total(subscriptions),
+            breakdown=calculate_category_breakdown(subscriptions),
             # 年額のものが1件でもあれば、月額に換算したことを画面で説明する
             has_yearly=any(row["cycle"] == "年額" for row in subscriptions),
         )
@@ -244,22 +328,18 @@ def create_app(database=None, get_today=date.today):
     def new():
         """登録。GETなら空のフォームを出し、POSTなら保存する。"""
         if request.method == "GET":
-            return render_template(
-                "form.html", title="サブスクの登録", values={}, errors=[], cycles=CYCLES
-            )
+            return render_form("サブスクの登録", values={}, errors=[])
 
         values, errors = read_form()
         if errors:
             # 入力した内容を残したまま、フォームを出し直す
-            return render_template(
-                "form.html", title="サブスクの登録", values=values, errors=errors, cycles=CYCLES
-            ), 400
+            return render_form("サブスクの登録", values, errors), 400
 
         db = get_db()
         db.execute(
             """
-            INSERT INTO subscriptions (name, price, cycle, renewal_date, memo)
-            VALUES (:name, :price, :cycle, :renewal_date, :memo)
+            INSERT INTO subscriptions (name, price, cycle, renewal_date, category, memo)
+            VALUES (:name, :price, :cycle, :renewal_date, :category, :memo)
             """,
             values,
         )
@@ -271,22 +351,18 @@ def create_app(database=None, get_today=date.today):
         """編集。GETなら今の内容が入ったフォームを出し、POSTなら上書きする。"""
         subscription = get_subscription(subscription_id)
         if request.method == "GET":
-            return render_template(
-                "form.html", title="サブスクの編集", values=subscription, errors=[], cycles=CYCLES
-            )
+            return render_form("サブスクの編集", values=subscription, errors=[])
 
         values, errors = read_form()
         if errors:
-            return render_template(
-                "form.html", title="サブスクの編集", values=values, errors=errors, cycles=CYCLES
-            ), 400
+            return render_form("サブスクの編集", values, errors), 400
 
         db = get_db()
         db.execute(
             """
             UPDATE subscriptions
             SET name = :name, price = :price, cycle = :cycle,
-                renewal_date = :renewal_date, memo = :memo
+                renewal_date = :renewal_date, category = :category, memo = :memo
             WHERE id = :id
             """,
             {**values, "id": subscription_id},
