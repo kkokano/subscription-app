@@ -1,54 +1,11 @@
-# Environment variables / secrets
-.env
-.env.*
-!.env*.example
-
-# Private keys
-*.pem
-*.key
-
-# Python
+.venv/
 __pycache__/
 *.py[cod]
-*.egg-info/
-.venv/
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-coverage.xml
-htmlcov/
-backend/tmp/
+
+# データベースと秘密の情報
 instance/
-*.sqlite
+*.db
 *.sqlite3
-
-# Node / React / Vite
-node_modules/
-dist/
-dist-ssr/
-*.local
-
-# Logs
-logs/
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-# Editors
-.vscode/*
-!.vscode/extensions.json
-.idea/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# OS
-.DS_Store
-Thumbs.db
+.env
+.env.*
