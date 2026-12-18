@@ -78,6 +78,64 @@
 <p>まだ登録がありません。</p>
 {% endif %}
 
+{% if subscriptions or cancelled %}
+<h2>支出の推移</h2>
+<p class="note">
+  今月までの12か月に支払った金額です。年額は、支払う月に全額を数えます。今月は、これから支払う分も含みます。<br>
+  契約の開始日や料金の変更は記録していないので、登録した更新日より前も、同じ周期と今の料金で支払っていたものとして計算しています。解約したものは、解約日までの支払いだけを数えます。<br>
+  グラフの100万円以上の金額は「123.4万」のように短くし、細かい端数は切り捨てています。棒にマウスを乗せると、正確な金額が出ます。
+</p>
+<div class="table-wrap">
+  <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.bottom + 44 }}" role="group" aria-label="月ごとの支出の棒グラフ">
+    {# 横の目盛り線と、その金額 #}
+    {% for tick in chart.ticks %}
+    <line class="chart-grid" x1="{{ chart.left }}" x2="{{ chart.width }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>
+    <text x="{{ chart.left - 8 }}" y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}円</text>
+    {% endfor %}
+    {# 1か月ごとの棒と、金額、月の名前。titleは、マウスを乗せたときや読み上げで使われる #}
+    {% for bar in chart.bars %}
+    <g class="chart-month" role="img">
+      <title>{{ bar.month.year }}年{{ bar.month.month }}月: {{ "{:,}".format(bar.total) }}円</title>
+      <rect class="chart-bar" x="{{ bar.center - chart.bar_width / 2 }}" y="{{ bar.y }}" width="{{ chart.bar_width }}" height="{{ bar.height }}"/>
+      <text class="chart-value" x="{{ bar.center }}" y="{{ bar.y - 6 }}" text-anchor="middle">{{ bar.label }}</text>
+      <text x="{{ bar.center }}" y="{{ chart.bottom + 18 }}" text-anchor="middle">{{ bar.month.month }}月</text>
+      {% if bar.show_year %}
+      <text x="{{ bar.center }}" y="{{ chart.bottom + 36 }}" text-anchor="middle">{{ bar.month.year }}年</text>
+      {% endif %}
+    </g>
+    {% endfor %}
+  </svg>
+</div>
+
+<h2>来月の支出の予測</h2>
+<p class="total">{{ forecast.month.year }}年{{ forecast.month.month }}月の予測: {{ "{:,}".format(forecast.total) }}円</p>
+<p class="note">契約中のもののうち、来月に支払うものの合計です。</p>
+{% if forecast.payments %}
+<div class="table-wrap">
+  <table class="forecast">
+    <thead>
+      <tr>
+        <th>名前</th>
+        <th>支払日</th>
+        <th class="number">金額</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for payment in forecast.payments %}
+      <tr>
+        <td>{{ payment.name }}</td>
+        <td>{{ payment.date }}</td>
+        <td class="number">{{ "{:,}".format(payment.price) }}円</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p>来月に支払うものはありません。</p>
+{% endif %}
+{% endif %}
+
 {% if cancelled %}
 <h2>解約済み</h2>
 <p class="note">解約日の新しい順です。月額の合計と内訳には入りません。</p>

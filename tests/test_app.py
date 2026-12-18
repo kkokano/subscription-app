@@ -1,4 +1,4 @@
-"""登録、編集、削除、一覧、月額の合計、次の更新日、カテゴリ、解約のテスト。契約の内容はすべて架空のもの。"""
+"""登録、編集、削除、一覧、月額の合計、次の更新日、カテゴリ、解約、支出の推移と予測のテスト。契約の内容はすべて架空のもの。"""
 
 import re
 import sqlite3
@@ -6,7 +6,16 @@ from datetime import date
 
 import pytest
 
-from app import calculate_category_breakdown, calculate_next_renewal, create_app
+from app import (
+    build_chart,
+    calculate_category_breakdown,
+    calculate_forecast,
+    calculate_next_renewal,
+    calculate_spending_history,
+    choose_tick_step,
+    create_app,
+    format_chart_amount,
+)
 
 # テストの中での「今日」。実際の日付に関係なく、いつ実行しても同じ結果になるようにする
 TODAY = date(2026, 1, 15)
@@ -644,3 +653,217 @@ def test_解約の列がない古いデータベースも使える(tmp_path):
     cancelled = split_page(restarted.get("/").text)[1]
     for text in ["前からの契約", "2026-01-10", "見なくなった"]:
         assert text in cancelled
+
+
+def make_row(**changes):
+    """支出の計算に使う、サブスク1件分のデータを作る。"""
+    row = {
+        "name": "テスト動画",
+        "price": 1000,
+        "cycle": "月額",
+        "renewal_date": "2026-01-20",
+        "cancelled_date": "",
+    }
+    return {**row, **changes}
+
+
+def get_totals(rows, today=TODAY):
+    """支出の推移を、{"2026-01": 1000} のような形にして返す。"""
+    history = calculate_spending_history(rows, today)
+    return {row["month"].strftime("%Y-%m"): row["total"] for row in history}
+
+
+@pytest.mark.parametrize("renewal_date", ["2020-05-31", "2026-01-20", "2026-08-01"])
+def test_推移の月額は今月までの12か月に毎月数える(renewal_date):
+    # 登録した更新日が過去でも未来でも、同じ周期で支払っていたものとして数える
+    totals = get_totals([make_row(renewal_date=renewal_date)])
+
+    # 年をまたいで、2025年2月から2026年1月まで古い順に並ぶ
+    assert list(totals) == [f"2025-{month:02}" for month in range(2, 13)] + ["2026-01"]
+    assert set(totals.values()) == {1000}
+
+
+@pytest.mark.parametrize("renewal_date", ["2023-11-30", "2025-11-30", "2026-11-30"])
+def test_推移の年額は支払う月だけに全額を数える(renewal_date):
+    totals = get_totals([make_row(cycle="年額", price=12000, renewal_date=renewal_date)])
+
+    assert {month: total for month, total in totals.items() if total} == {"2025-11": 12000}
+
+
+def test_推移は同じ月の支払いを足す():
+    rows = [make_row(), make_row(cycle="年額", price=12000, renewal_date="2025-12-01")]
+
+    totals = get_totals(rows)
+
+    assert totals["2025-11"] == 1000
+    assert totals["2025-12"] == 13000
+
+
+@pytest.mark.parametrize(
+    ("cancelled_date", "november"),
+    [("2025-11-19", 0), ("2025-11-20", 1000), ("2025-11-21", 1000)],
+)
+def test_推移の解約済みは解約日までの支払いだけを数える(cancelled_date, november):
+    # 支払日は毎月20日。解約日と同じ日の支払いは数える
+    totals = get_totals([make_row(cancelled_date=cancelled_date)])
+
+    assert totals["2025-10"] == 1000
+    assert totals["2025-11"] == november
+    assert totals["2025-12"] == totals["2026-01"] == 0
+
+
+def test_推移の年額も解約日より後は数えない():
+    yearly = {"cycle": "年額", "renewal_date": "2024-11-20"}
+
+    assert get_totals([make_row(**yearly, cancelled_date="2025-11-19")])["2025-11"] == 0
+    assert get_totals([make_row(**yearly, cancelled_date="2025-11-20")])["2025-11"] == 1000
+
+
+def test_来月の予測は来月に支払うものだけを支払日の順に出す():
+    rows = [
+        make_row(name="月額", renewal_date="2026-01-31"),
+        make_row(name="来月の年額", cycle="年額", price=5000, renewal_date="2024-02-10"),
+        make_row(name="別の月の年額", cycle="年額", price=9000, renewal_date="2026-03-01"),
+    ]
+
+    forecast = calculate_forecast(rows, TODAY)
+
+    assert forecast["month"] == date(2026, 2, 1)
+    assert forecast["total"] == 6000
+    # 31日の月額は、2月は末日の28日になる
+    assert forecast["payments"] == [
+        {"name": "来月の年額", "price": 5000, "date": date(2026, 2, 10)},
+        {"name": "月額", "price": 1000, "date": date(2026, 2, 28)},
+    ]
+
+
+def test_12月31日の来月は翌年の1月になる():
+    rows = [make_row(cycle="年額", renewal_date="2025-01-05")]
+
+    forecast = calculate_forecast(rows, date(2026, 12, 31))
+
+    assert forecast["month"] == date(2027, 1, 1)
+    assert forecast["payments"][0]["date"] == date(2027, 1, 5)
+
+
+@pytest.mark.parametrize(
+    ("max_total", "step"),
+    [(0, 100), (400, 100), (401, 200), (2000, 500), (2001, 1000), (9_999_999, 5_000_000)],
+)
+def test_グラフの目盛りは最大の金額が収まる間隔になる(max_total, step):
+    assert choose_tick_step(max_total) == step
+
+
+def test_グラフの棒の高さは金額に比例する():
+    bars = build_chart(
+        [
+            {"month": date(2025, 12, 1), "total": 0},
+            {"month": date(2026, 1, 1), "total": 200},
+            {"month": date(2026, 2, 1), "total": 400},
+        ]
+    )["bars"]
+
+    # 400円がいちばん上の目盛りと同じ高さ（200）になる
+    assert [bar["height"] for bar in bars] == [0, 100, 200]
+    assert [bar["show_year"] for bar in bars] == [True, True, False]
+
+
+def test_支出が少ない月も棒の高さが0にならない():
+    bars = build_chart(
+        [
+            {"month": date(2025, 12, 1), "total": 0},
+            {"month": date(2026, 1, 1), "total": 1},
+            {"month": date(2026, 2, 1), "total": 20_000_000},
+        ]
+    )["bars"]
+
+    # 0円の月は棒を出さず、1円でも支出があれば最小の高さ（3）にする
+    assert [bar["height"] for bar in bars] == [0, 3, 200]
+    # 棒の下の端は、0円の線（224）にそろう
+    assert [bar["y"] + bar["height"] for bar in bars] == [224, 224, 224]
+
+
+@pytest.mark.parametrize(
+    ("amount", "label"),
+    [
+        (0, "0"),
+        (999_999, "999,999"),
+        (1_000_000, "100万"),
+        (1_234_567, "123.4万"),
+        (99_999_999, "9,999.9万"),  # 切り上げて「10,000万」にはしない
+        (100_000_000, "1億"),
+        (1_299_999_999, "12.9億"),
+    ],
+)
+def test_グラフの金額は100万円以上なら短くする(amount, label):
+    assert format_chart_amount(amount) == label
+
+
+def read_chart(page):
+    """一覧画面のグラフから、棒の説明（「2026年1月: 1,000円」）を取り出す。"""
+    svg = re.search(r'<svg class="chart".*?</svg>', page, re.DOTALL).group()
+    return re.findall(r"<title>(.*?)</title>", svg)
+
+
+def read_forecast(page):
+    """一覧画面の予測の表から、1行ごとに [名前, 支払日, 金額] を取り出す。"""
+    table = re.search(r'<table class="forecast">.*?<tbody>(.*?)</tbody>', page, re.DOTALL).group(1)
+    return [
+        re.findall(r"<td[^>]*>(.*?)</td>", row)
+        for row in re.findall(r"<tr>(.*?)</tr>", table, re.DOTALL)
+    ]
+
+
+def test_画面に推移と来月の予測が出る(client):
+    post(client, "/new", data=SAMPLE)
+    post(client, "/new", data={**SAMPLE, "name": "解約する契約", "price": "500"})
+    cancel = {"cancelled_date": "2025-12-31"}
+    page = post(client, "/2/cancel", data=cancel, follow_redirects=True).text
+
+    # 解約したものは、解約日までの推移には入り、予測には入らない
+    bars = read_chart(page)
+    assert len(bars) == 12
+    assert bars[0] == "2025年2月: 1,700円"
+    assert bars[-2:] == ["2025年12月: 1,700円", "2026年1月: 1,200円"]
+    assert "2026年2月の予測: 1,200円" in page
+    assert read_forecast(page) == [["テスト動画", "2026-02-28", "1,200円"]]
+    assert "登録した更新日より前も、同じ周期と今の料金で支払っていたもの" in page
+
+
+def test_高額な月が続いても棒の上の金額は短く正確な金額は説明に出る(client):
+    for _ in range(11):
+        post(client, "/new", data={**SAMPLE, "price": "9999999"})
+
+    page = client.get("/").text
+
+    labels = re.findall(r'<text class="chart-value"[^>]*>(.*?)</text>', page)
+    assert labels == ["1億"] * 12  # 109,999,989円の端数を切り捨てたもの
+    assert read_chart(page)[-1] == "2026年1月: 109,999,989円"
+    # 左の目盛りも同じ書き方にする
+    assert ">2億円</text>" in page
+
+
+def test_登録がないときは推移と予測を出さない(client):
+    page = client.get("/").text
+
+    assert "<svg" not in page
+    assert "来月の支出の予測" not in page
+
+
+def test_すべて0円でも推移と予測を表示できる(client):
+    post(client, "/new", data={**SAMPLE, "price": "0"})
+
+    page = client.get("/").text
+
+    assert read_chart(page)[-1] == "2026年1月: 0円"
+    assert "2026年2月の予測: 0円" in page
+    assert read_forecast(page) == [["テスト動画", "2026-02-28", "0円"]]
+
+
+def test_すべて解約しても推移は残り予測は0円になる(client):
+    post(client, "/new", data=SAMPLE)
+    page = post(client, "/1/cancel", data=CANCEL, follow_redirects=True).text
+
+    assert read_chart(page)[-2:] == ["2025年12月: 1,200円", "2026年1月: 0円"]
+    assert "2026年2月の予測: 0円" in page
+    assert "来月に支払うものはありません" in page
