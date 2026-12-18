@@ -126,6 +126,18 @@ def read_form():
     return values, errors
 
 
+# ---- 料金の計算 ----
+
+
+def calculate_monthly_total(subscriptions):
+    """月額の合計（円）を返す。年額のものは12で割り、1か月あたりの料金にして足す。"""
+    monthly_sum = sum(row["price"] for row in subscriptions if row["cycle"] == "月額")
+    yearly_sum = sum(row["price"] for row in subscriptions if row["cycle"] == "年額")
+    # 1件ずつ丸めると誤差がたまるので、年額は全部足してから12で割る。
+    # 先に6（12の半分）を足して切り捨てると、1円未満の四捨五入になる
+    return monthly_sum + (yearly_sum + 6) // 12
+
+
 # ---- アプリと画面 ----
 
 
@@ -159,11 +171,17 @@ def create_app(database=None):
 
     @app.get("/")
     def index():
-        """一覧。更新日の早い順に並べる。"""
+        """一覧と月額の合計。一覧は更新日の早い順に並べる。"""
         subscriptions = get_db().execute(
             "SELECT * FROM subscriptions ORDER BY renewal_date, id"
         ).fetchall()
-        return render_template("index.html", subscriptions=subscriptions)
+        return render_template(
+            "index.html",
+            subscriptions=subscriptions,
+            monthly_total=calculate_monthly_total(subscriptions),
+            # 年額のものが1件でもあれば、月額に換算したことを画面で説明する
+            has_yearly=any(row["cycle"] == "年額" for row in subscriptions),
+        )
 
     @app.route("/new", methods=["GET", "POST"])
     def new():
