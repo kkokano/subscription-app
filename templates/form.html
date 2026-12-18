@@ -3,50 +3,58 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
-{% if errors %}
-<ul class="errors">
-  {% for error in errors %}
-  <li>{{ error }}</li>
-  {% endfor %}
-</ul>
-{% endif %}
-
-<form method="post">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-  <label for="name">名前</label>
-  <input id="name" name="name" maxlength="{{ MAX_NAME_LENGTH }}" value="{{ values.name }}" required>
-
-  <label for="price">料金（円）</label>
-  <input id="price" name="price" type="number" min="0" max="9999999" value="{{ values.price }}" required>
-
-  <label for="cycle">支払い周期</label>
-  <select id="cycle" name="cycle">
-    {% for cycle in cycles %}
-    <option value="{{ cycle }}" {% if cycle == values.cycle %}selected{% endif %}>{{ cycle }}</option>
+<section class="panel form-panel">
+  {% if errors %}
+  <ul class="errors" role="alert">
+    {% for error in errors %}
+    <li>{{ error }}</li>
     {% endfor %}
-  </select>
+  </ul>
+  {% endif %}
 
-  <label for="renewal_date">更新日</label>
-  <input id="renewal_date" name="renewal_date" type="date" value="{{ values.renewal_date }}" aria-describedby="renewal_date_note" required>
-  <p id="renewal_date_note" class="note">計算の基準になる日です。この日を過ぎると、一覧には、支払い周期で進めた「次の更新日」を表示します。</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-  <label for="category">カテゴリ（なくてもよい）</label>
-  <input id="category" name="category" list="categories" maxlength="{{ MAX_CATEGORY_LENGTH }}" value="{{ values.category }}" aria-describedby="category_note">
-  {# 登録済みのカテゴリを、入力の候補として出す #}
-  <datalist id="categories">
-    {% for category in categories %}
-    <option value="{{ category }}"></option>
-    {% endfor %}
-  </datalist>
-  <p id="category_note" class="note">自由に入力できます。空のままなら「{{ UNCATEGORIZED }}」になります。</p>
+    <label for="name">名前</label>
+    <input id="name" name="name" maxlength="{{ MAX_NAME_LENGTH }}" value="{{ values.name }}" required>
 
-  <label for="memo">メモ（なくてもよい）</label>
-  <textarea id="memo" name="memo" rows="3" maxlength="{{ MAX_MEMO_LENGTH }}">{{ values.memo }}</textarea>
+    {# 料金と支払い周期は、画面が広いときは横に並べる #}
+    <div class="form-row">
+      <div>
+        <label for="price">料金（円）</label>
+        <input id="price" name="price" type="number" min="0" max="9999999" value="{{ values.price }}" required>
+      </div>
+      <div>
+        <label for="cycle">支払い周期</label>
+        <select id="cycle" name="cycle">
+          {% for cycle in cycles %}
+          <option value="{{ cycle }}" {% if cycle == values.cycle %}selected{% endif %}>{{ cycle }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
 
-  <p>
-    <button type="submit">保存する</button>
-    <a href="{{ url_for('index') }}">一覧に戻る</a>
-  </p>
-</form>
+    <label for="renewal_date">更新日</label>
+    <input id="renewal_date" name="renewal_date" type="date" value="{{ values.renewal_date }}" aria-describedby="renewal_date_note" required>
+    <p id="renewal_date_note" class="note">計算の基準になる日です。この日を過ぎると、一覧には、支払い周期で進めた「次の更新日」を表示します。</p>
+
+    <label for="category">カテゴリ（なくてもよい）</label>
+    <input id="category" name="category" list="categories" maxlength="{{ MAX_CATEGORY_LENGTH }}" value="{{ values.category }}" aria-describedby="category_note">
+    {# 登録済みのカテゴリを、入力の候補として出す #}
+    <datalist id="categories">
+      {% for category in categories %}
+      <option value="{{ category }}"></option>
+      {% endfor %}
+    </datalist>
+    <p id="category_note" class="note">自由に入力できます。空のままなら「{{ UNCATEGORIZED }}」になります。</p>
+
+    <label for="memo">メモ（なくてもよい）</label>
+    <textarea id="memo" name="memo" rows="3" maxlength="{{ MAX_MEMO_LENGTH }}">{{ values.memo }}</textarea>
+
+    <div class="form-actions">
+      <button type="submit" class="button">保存する</button>
+      <a class="button secondary" href="{{ url_for('index') }}">一覧に戻る</a>
+    </div>
+  </form>
+</section>
 {% endblock %}

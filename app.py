@@ -3,6 +3,7 @@
 import calendar
 import secrets
 import sqlite3
+import zlib
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -28,6 +29,7 @@ MAX_REASON_LENGTH = 200
 UNCATEGORIZED = "未分類"  # カテゴリが空のものを、画面でこう表示する
 SOON_DAYS = 7  # 更新日がこの日数以内なら「もうすぐ更新」（当日は「本日更新」）と表示する
 HISTORY_MONTHS = 12  # 支出の推移で見せる月数（今月を含む）
+CATEGORY_COLOR_COUNT = 8  # カテゴリの色の数。style.cssの .cat-0〜.cat-7 と合わせる
 
 # 推移グラフ（SVG）の寸法。SVGの座標は左上が (0, 0) で、yは下に行くほど大きくなる
 CHART_WIDTH = 848
@@ -435,6 +437,21 @@ def build_chart(history):
     }
 
 
+# ---- 表示の補助 ----
+
+
+def choose_category_class(category):
+    """カテゴリの色を決めるCSSのクラス名（cat-0〜cat-7）を返す。未分類はグレーのcat-none。
+
+    名前だけから計算するので、並び順や件数が変わっても、同じカテゴリはいつも同じ色になる。
+    色の数には限りがあるので、違うカテゴリが同じ色になることもある。
+    """
+    if not category or category == UNCATEGORIZED:
+        return "cat-none"
+    # Pythonのhash()は起動するたびに値が変わるので、いつも同じ値になるcrc32を使う
+    return f"cat-{zlib.crc32(category.encode()) % CATEGORY_COLOR_COUNT}"
+
+
 # ---- アプリと画面 ----
 
 
@@ -484,6 +501,9 @@ def create_app(database=None, get_today=date.today):
     app.jinja_env.globals["MAX_CATEGORY_LENGTH"] = MAX_CATEGORY_LENGTH
     app.jinja_env.globals["MAX_REASON_LENGTH"] = MAX_REASON_LENGTH
     app.jinja_env.globals["UNCATEGORIZED"] = UNCATEGORIZED
+    app.jinja_env.globals["SOON_DAYS"] = SOON_DAYS
+    # {{ category | category_class }} のように書いて使う
+    app.jinja_env.filters["category_class"] = choose_category_class
 
     app.teardown_appcontext(close_db)
 

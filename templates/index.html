@@ -1,177 +1,278 @@
 {% extends "base.html" %}
 {% block title %}サブスクの一覧{% endblock %}
 
-{% block content %}
-<p><a href="{{ url_for('new') }}">新しく登録する</a></p>
+{% block actions %}
+<a class="button" href="{{ url_for('new') }}">新しく登録する</a>
+{% endblock %}
 
-<p class="total">月額の合計: {{ "{:,}".format(monthly_total) }}円</p>
-{% if has_yearly %}
-<p class="note">年額の合計を12で割って月額に換算し、1円未満を四捨五入しています。</p>
-{% endif %}
+{% block content %}
+{# カテゴリの色分けバッジ。色はapp.pyのchoose_category_classが名前から決める #}
+{% macro badge(category) %}<span class="badge {{ category | category_class }}">{{ category or UNCATEGORIZED }}</span>{% endmacro %}
+{# 更新までの日数。当日は「今日」とする #}
+{% macro days_text(days) %}{% if days == 0 %}今日{% else %}{{ days }}日後{% endif %}{% endmacro %}
+{# スマホで表をカード型にしたときだけ出す、項目名 #}
+{% macro cell_label(text) %}<span class="cell-label">{{ text }}</span>{% endmacro %}
+{# メモと解約の理由のマス。空のときは、スマホでは見た目だけ隠し、読み上げでは「なし」とする #}
+{% macro memo_cell(label, text) %}<td role="cell" class="labeled memo{% if not text %} no-value{% endif %}">{{ cell_label(label) }}{% if text %}{{ text }}{% else %}<span class="visually-hidden">なし</span>{% endif %}</td>{% endmacro %}
+{% set soon =subscriptions | selectattr("is_soon") | list %}
+
+{# いちばん見たい数字を、3枚のカードにまとめる。
+   見出しと金額は、読み上げたときに「月額の合計: 1,200円」と続くように、間に空白を入れない #}
+<div class="summary">
+  <section class="card card-main">
+    <p class="stat"><span class="stat-label">月額の合計<span class="visually-hidden">: </span></span><span class="stat-value">{{ "{:,}".format(monthly_total) }}<span class="stat-unit">円</span></span></p>
+    {% if has_yearly %}
+    <p class="note">年額の合計を12で割って月額に換算し、1円未満を四捨五入しています。</p>
+    {% else %}
+    <p class="note">契約中 {{ subscriptions | length }}件</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <p class="stat"><span class="stat-label">{{ forecast.month.year }}年{{ forecast.month.month }}月の予測<span class="visually-hidden">: </span></span><span class="stat-value">{{ "{:,}".format(forecast.total) }}<span class="stat-unit">円</span></span></p>
+    <p class="note">来月に支払う {{ forecast.payments | length }}件の合計です。</p>
+  </section>
+
+  <section class="card{% if soon %} card-alert{% endif %}">
+    <p class="stat"><span class="stat-label">{{ SOON_DAYS }}日以内の更新<span class="visually-hidden">: </span></span><span class="stat-value">{{ soon | length }}<span class="stat-unit">件</span></span></p>
+    {% if soon %}
+    <ul class="soon-list">
+      {% for subscription in soon[:3] %}
+      <li><span class="soon-name">{{ subscription.name }}</span><span class="soon-days">{{ days_text(subscription.days_left) }}</span></li>
+      {% endfor %}
+    </ul>
+    {% if soon | length > 3 %}
+    <p class="note">ほか {{ (soon | length) - 3 }}件</p>
+    {% endif %}
+    {% elif subscriptions %}
+    <p class="note next-renewal">次は {{ subscriptions[0].name }}（{{ days_text(subscriptions[0].days_left) }}）です。</p>
+    {% else %}
+    <p class="note">更新の予定はありません。</p>
+    {% endif %}
+  </section>
+</div>
 
 {% if subscriptions %}
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr>
-        <th>名前</th>
-        <th>カテゴリ</th>
-        <th>料金</th>
-        <th>支払い周期</th>
-        <th>次の更新日</th>
-        <th>メモ</th>
-        <th>操作</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for subscription in subscriptions %}
-      <tr {% if subscription.is_soon %}class="soon"{% endif %}>
-        <td>{{ subscription.name }}</td>
-        <td>{{ subscription.category or UNCATEGORIZED }}</td>
-        <td class="price">{{ "{:,}".format(subscription.price) }}円</td>
-        <td>{{ subscription.cycle }}</td>
-        <td>
-          {{ subscription.next_renewal }}（{% if subscription.days_left == 0 %}今日{% else %}{{ subscription.days_left }}日後{% endif %}）
-          {% if subscription.is_soon %}
-          <strong class="renewal-label">{% if subscription.days_left == 0 %}本日更新{% else %}もうすぐ更新{% endif %}</strong>
-          {% endif %}
-        </td>
-        <td class="memo">{{ subscription.memo }}</td>
-        <td>
-          <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
-          <a href="{{ url_for('cancel', subscription_id=subscription.id) }}">解約</a>
-          <a href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+<section class="panel">
+  <h2>契約中</h2>
+  <p class="note">次の更新日の早い順です。</p>
+  {# スマホでは、CSSで表をカード型に変える。すると読み上げで表と認識されなくなることがあるので、
+     roleで表の役割を明示する。cell-labelは、カード型のときだけ出す項目名 #}
+  <div class="table-wrap">
+    <table role="table" class="list">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">名前</th>
+          <th role="columnheader" scope="col">カテゴリ</th>
+          <th role="columnheader" scope="col" class="number">料金</th>
+          <th role="columnheader" scope="col">支払い周期</th>
+          <th role="columnheader" scope="col">次の更新日</th>
+          <th role="columnheader" scope="col">メモ</th>
+          <th role="columnheader" scope="col">操作</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for subscription in subscriptions %}
+        <tr role="row" {% if subscription.is_soon %}class="soon"{% endif %}>
+          <td role="cell" class="name">{{ subscription.name }}</td>
+          <td role="cell" class="labeled">{{ cell_label("カテゴリ") }}{{ badge(subscription.category) }}</td>
+          <td role="cell" class="labeled price number">{{ cell_label("料金") }}{{ "{:,}".format(subscription.price) }}円</td>
+          <td role="cell" class="labeled">{{ cell_label("支払い周期") }}{{ subscription.cycle }}</td>
+          <td role="cell" class="labeled">{{ cell_label("次の更新日") }}
+            <div>
+              {{ subscription.next_renewal }}（{{ days_text(subscription.days_left) }}）
+              {% if subscription.days_left == 0 %}
+              <strong class="renewal-label today">本日更新</strong>
+              {% elif subscription.is_soon %}
+              <strong class="renewal-label">もうすぐ更新</strong>
+              {% endif %}
+            </div>
+          </td>
+          {{ memo_cell("メモ", subscription.memo) }}
+          <td role="cell">
+            <div class="row-actions">
+              <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
+              <a href="{{ url_for('cancel', subscription_id=subscription.id) }}">解約</a>
+              <a class="delete-link" href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 
-<h2>カテゴリごとの内訳</h2>
-<p class="note">1か月あたりの金額の多い順です。四捨五入のため、足しても月額の合計や100%とぴったり合わないことがあります。</p>
-<div class="table-wrap">
-  <table class="breakdown">
-    <thead>
-      <tr>
-        <th>カテゴリ</th>
-        <th class="number">件数</th>
-        <th class="number">月額の合計</th>
-        <th class="number">割合</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in breakdown %}
-      <tr>
-        <td>{{ row.category }}</td>
-        <td class="number">{{ row.count }}件</td>
-        <td class="number">{{ "{:,}".format(row.monthly_total) }}円</td>
-        <td class="number">{{ row.percent }}%</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+<section class="panel">
+  <h2>カテゴリごとの内訳</h2>
+  <p class="note">1か月あたりの金額の多い順です。四捨五入のため、足しても月額の合計や100%とぴったり合わないことがあります。</p>
+  <div class="table-wrap">
+    <table class="breakdown">
+      <thead>
+        <tr>
+          <th scope="col">カテゴリ</th>
+          <th scope="col" class="number">件数</th>
+          <th scope="col" class="number">月額の合計</th>
+          <th scope="col" class="share">割合</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in breakdown %}
+        <tr>
+          <td>{{ badge(row.category) }}</td>
+          <td class="number">{{ row.count }}件</td>
+          <td class="number">{{ "{:,}".format(row.monthly_total) }}円</td>
+          {# 横棒の長さは割合（%）をそのまま使う。数字も書くので、棒は読み上げなくてよい #}
+          <td class="share"><span class="share-row"><span class="share-track" aria-hidden="true"><span class="share-bar {{ row.category | category_class }}" style="width: {{ row.percent }}%"></span></span><span class="share-text">{{ row.percent }}%</span></span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% elif cancelled %}
-<p>契約中のサブスクはありません。</p>
+<p class="panel empty">契約中のサブスクはありません。</p>
 {% else %}
-<p>まだ登録がありません。</p>
+<p class="panel empty">まだ登録がありません。「新しく登録する」から、最初のサブスクを登録してください。</p>
 {% endif %}
 
 {% if subscriptions or cancelled %}
-<h2>支出の推移</h2>
-<p class="note">
-  今月までの12か月に支払った金額です。年額は、支払う月に全額を数えます。今月は、これから支払う分も含みます。<br>
-  契約の開始日や料金の変更は記録していないので、登録した更新日より前も、同じ周期と今の料金で支払っていたものとして計算しています。解約したものは、解約日までの支払いだけを数えます。<br>
-  グラフの100万円以上の金額は「123.4万」のように短くし、細かい端数は切り捨てています。棒にマウスを乗せると、正確な金額が出ます。
-</p>
-<div class="table-wrap">
-  <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.bottom + 44 }}" role="group" aria-label="月ごとの支出の棒グラフ">
-    {# 横の目盛り線と、その金額 #}
-    {% for tick in chart.ticks %}
-    <line class="chart-grid" x1="{{ chart.left }}" x2="{{ chart.width }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>
-    <text x="{{ chart.left - 8 }}" y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}円</text>
-    {% endfor %}
-    {# 1か月ごとの棒と、金額、月の名前。titleは、マウスを乗せたときや読み上げで使われる #}
-    {% for bar in chart.bars %}
-    <g class="chart-month" role="img">
-      <title>{{ bar.month.year }}年{{ bar.month.month }}月: {{ "{:,}".format(bar.total) }}円</title>
-      <rect class="chart-bar" x="{{ bar.center - chart.bar_width / 2 }}" y="{{ bar.y }}" width="{{ chart.bar_width }}" height="{{ bar.height }}"/>
-      <text class="chart-value" x="{{ bar.center }}" y="{{ bar.y - 6 }}" text-anchor="middle">{{ bar.label }}</text>
-      <text x="{{ bar.center }}" y="{{ chart.bottom + 18 }}" text-anchor="middle">{{ bar.month.month }}月</text>
-      {% if bar.show_year %}
-      <text x="{{ bar.center }}" y="{{ chart.bottom + 36 }}" text-anchor="middle">{{ bar.month.year }}年</text>
-      {% endif %}
-    </g>
-    {% endfor %}
-  </svg>
-</div>
-
-<h2>来月の支出の予測</h2>
-<p class="total">{{ forecast.month.year }}年{{ forecast.month.month }}月の予測: {{ "{:,}".format(forecast.total) }}円</p>
-<p class="note">契約中のもののうち、来月に支払うものの合計です。</p>
-{% if forecast.payments %}
-<div class="table-wrap">
-  <table class="forecast">
-    <thead>
-      <tr>
-        <th>名前</th>
-        <th>支払日</th>
-        <th class="number">金額</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for payment in forecast.payments %}
-      <tr>
-        <td>{{ payment.name }}</td>
-        <td>{{ payment.date }}</td>
-        <td class="number">{{ "{:,}".format(payment.price) }}円</td>
-      </tr>
+<section class="panel">
+  <h2>支出の推移</h2>
+  <p class="note">今月までの12か月に支払った金額です。今月は、これから支払う分も含みます。正確な金額は、グラフの下の「月別の金額」で確認できます。</p>
+  {# 狭い画面では横に動かして見る。tabindexは、キーボードの矢印キーでも動かせるようにするため #}
+  <div class="table-wrap" role="region" aria-label="支出の推移グラフ" tabindex="0">
+    <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.bottom + 44 }}" role="group" aria-label="月ごとの支出の棒グラフ">
+      {# 0円の線より下を切り取る枠。棒を少し下まで描いて切ると、上の角だけが丸くなる #}
+      <defs><clipPath id="chart-area"><rect x="0" y="0" width="{{ chart.width }}" height="{{ chart.bottom }}"/></clipPath></defs>
+      {# 横の目盛り線と、その金額。最初の1本は0円の線なので、濃くする #}
+      {% for tick in chart.ticks %}
+      <line class="chart-grid{% if loop.first %} chart-axis{% endif %}" x1="{{ chart.left }}" x2="{{ chart.width }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>
+      <text x="{{ chart.left - 8 }}" y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}円</text>
       {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% else %}
-<p>来月に支払うものはありません。</p>
-{% endif %}
+      {# 1か月ごとの棒と、金額、月の名前。titleは、マウスを乗せたときや読み上げで使われる #}
+      {% for bar in chart.bars %}
+      <g class="chart-month" role="img">
+        <title>{{ bar.month.year }}年{{ bar.month.month }}月: {{ "{:,}".format(bar.total) }}円</title>
+        {# 透明な四角。棒が低い月でも、マウスを乗せやすくする #}
+        <rect class="chart-hit" x="{{ bar.center - 30 }}" y="0" width="60" height="{{ chart.bottom + 44 }}"/>
+        <rect class="chart-bar" clip-path="url(#chart-area)" x="{{ bar.center - chart.bar_width / 2 }}" y="{{ bar.y }}" width="{{ chart.bar_width }}" height="{{ bar.height + 4 }}" rx="4"/>
+        <text class="chart-value" x="{{ bar.center }}" y="{{ bar.y - 6 }}" text-anchor="middle">{{ bar.label }}</text>
+        <text x="{{ bar.center }}" y="{{ chart.bottom + 18 }}" text-anchor="middle">{{ bar.month.month }}月</text>
+        {% if bar.show_year %}
+        <text x="{{ bar.center }}" y="{{ chart.bottom + 36 }}" text-anchor="middle">{{ bar.month.year }}年</text>
+        {% endif %}
+      </g>
+      {% endfor %}
+    </svg>
+  </div>
+  {# マウスがなくても、正確な金額を確かめられるようにする #}
+  <details>
+    <summary>月別の金額</summary>
+    <table class="monthly">
+      <thead>
+        <tr>
+          <th scope="col">月</th>
+          <th scope="col" class="number">金額</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for bar in chart.bars %}
+        <tr>
+          <td>{{ bar.month.year }}年{{ bar.month.month }}月</td>
+          <td class="number">{{ "{:,}".format(bar.total) }}円</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  <details>
+    <summary>計算のしかた</summary>
+    <ul class="note">
+      <li>年額は、支払う月に全額を数えます。</li>
+      <li>契約の開始日や料金の変更は記録していないので、登録した更新日より前も、同じ周期と今の料金で支払っていたものとして計算しています。</li>
+      <li>解約したものは、解約日までの支払いだけを数えます。</li>
+      <li>グラフの100万円以上の金額は「123.4万」のように短くし、細かい端数は切り捨てています。</li>
+    </ul>
+  </details>
+</section>
+
+<section class="panel">
+  <h2>来月の支出の予測</h2>
+  <p class="note">契約中のもののうち、{{ forecast.month.year }}年{{ forecast.month.month }}月に支払うものです。</p>
+  {% if forecast.payments %}
+  <div class="table-wrap">
+    <table class="forecast">
+      <thead>
+        <tr>
+          <th scope="col">名前</th>
+          <th scope="col">支払日</th>
+          <th scope="col" class="number">金額</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for payment in forecast.payments %}
+        <tr>
+          <td class="name">{{ payment.name }}</td>
+          <td>{{ payment.date }}</td>
+          <td class="number">{{ "{:,}".format(payment.price) }}円</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row" colspan="2">合計</th>
+          <td class="number">{{ "{:,}".format(forecast.total) }}円</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% else %}
+  <p>来月に支払うものはありません。</p>
+  {% endif %}
+</section>
 {% endif %}
 
 {% if cancelled %}
-<h2>解約済み</h2>
-<p class="note">解約日の新しい順です。月額の合計と内訳には入りません。</p>
-<div class="table-wrap">
-  <table class="cancelled">
-    <thead>
-      <tr>
-        <th>名前</th>
-        <th>カテゴリ</th>
-        <th>料金</th>
-        <th>支払い周期</th>
-        <th>解約日</th>
-        <th>理由</th>
-        <th>メモ</th>
-        <th>操作</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for subscription in cancelled %}
-      <tr>
-        <td>{{ subscription.name }}</td>
-        <td>{{ subscription.category or UNCATEGORIZED }}</td>
-        <td class="price">{{ "{:,}".format(subscription.price) }}円</td>
-        <td>{{ subscription.cycle }}</td>
-        <td>{{ subscription.cancelled_date }}</td>
-        <td class="memo">{{ subscription.cancel_reason }}</td>
-        <td class="memo">{{ subscription.memo }}</td>
-        <td>
-          <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
-          <a href="{{ url_for('restore', subscription_id=subscription.id) }}">契約中に戻す</a>
-          <a href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+<section class="panel panel-quiet">
+  <h2>解約済み</h2>
+  <p class="note">解約日の新しい順です。月額の合計と内訳には入りません。</p>
+  <div class="table-wrap">
+    <table role="table" class="list cancelled">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">名前</th>
+          <th role="columnheader" scope="col">カテゴリ</th>
+          <th role="columnheader" scope="col" class="number">料金</th>
+          <th role="columnheader" scope="col">支払い周期</th>
+          <th role="columnheader" scope="col">解約日</th>
+          <th role="columnheader" scope="col">理由</th>
+          <th role="columnheader" scope="col">メモ</th>
+          <th role="columnheader" scope="col">操作</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for subscription in cancelled %}
+        <tr role="row">
+          <td role="cell" class="name">{{ subscription.name }}</td>
+          <td role="cell" class="labeled">{{ cell_label("カテゴリ") }}{{ badge(subscription.category) }}</td>
+          <td role="cell" class="labeled price number">{{ cell_label("料金") }}{{ "{:,}".format(subscription.price) }}円</td>
+          <td role="cell" class="labeled">{{ cell_label("支払い周期") }}{{ subscription.cycle }}</td>
+          <td role="cell" class="labeled">{{ cell_label("解約日") }}{{ subscription.cancelled_date }}</td>
+          {{ memo_cell("理由", subscription.cancel_reason) }}
+          {{ memo_cell("メモ", subscription.memo) }}
+          <td role="cell">
+            <div class="row-actions">
+              <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
+              <a href="{{ url_for('restore', subscription_id=subscription.id) }}">契約中に戻す</a>
+              <a class="delete-link" href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endif %}
 {% endblock %}

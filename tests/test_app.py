@@ -12,6 +12,7 @@ from app import (
     calculate_forecast,
     calculate_next_renewal,
     calculate_spending_history,
+    choose_category_class,
     choose_tick_step,
     create_app,
     format_chart_amount,
@@ -46,6 +47,21 @@ def post(client, path, data=None, **options):
     """ブラウザと同じように、トークンを付けて送信する。"""
     token = read_token(client.get("/new").text)
     return client.post(path, data={**(data or {}), "csrf_token": token}, **options)
+
+
+def remove_spans(page):
+    """見た目のためのspanタグを取り除き、中の文字だけを残す。
+
+    「月額の合計」と金額のように、大きさを変えるためにタグで分けた文字を、続けて確かめられる。
+    スマホでだけ出す項目名（cell-label）は、マスの値ではないので、文字ごと取り除く。
+    """
+    page = re.sub(r'<span class="cell-label">.*?</span>', "", page)
+    return re.sub(r"</?span[^>]*>", "", page)
+
+
+def count_cells(page, text):
+    """表のマス（td）のうち、中身がtextとぴったり同じものを数える。"""
+    return re.findall(r"<td[^>]*>(.*?)</td>", remove_spans(page)).count(text)
 
 
 def test_登録がないときの一覧(client):
@@ -154,7 +170,7 @@ def test_月額だけの合計(client):
 
     page = client.get("/").text
 
-    assert "月額の合計: 1,700円" in page
+    assert "月額の合計: 1,700円" in remove_spans(page)
     # 年額のものがなければ、換算の説明は出さない
     assert "月額に換算" not in page
 
@@ -167,7 +183,7 @@ def test_年額は12で割って合計に入れる(client):
     page = client.get("/").text
 
     # 1200 + 10000 ÷ 12 = 2033.33…。1件ずつ丸めると2,034円になってしまう
-    assert "月額の合計: 2,033円" in page
+    assert "月額の合計: 2,033円" in remove_spans(page)
     assert "12で割って月額に換算し" in page
 
 
@@ -175,13 +191,13 @@ def test_合計の1円未満は四捨五入する(client):
     # 1002 ÷ 12 = 83.5 なので、84円になる
     post(client, "/new", data={**SAMPLE, "price": "1002", "cycle": "年額"})
 
-    assert "月額の合計: 84円" in client.get("/").text
+    assert "月額の合計: 84円" in remove_spans(client.get("/").text)
 
 
 def test_登録がないときの合計は0円(client):
     page = client.get("/").text
 
-    assert "月額の合計: 0円" in page
+    assert "月額の合計: 0円" in remove_spans(page)
     assert "月額に換算" not in page
     assert "まだ登録がありません" in page
 
@@ -334,22 +350,38 @@ def read_breakdown(page):
     table = re.search(r'<table class="breakdown">.*?<tbody>(.*?)</tbody>', page, re.DOTALL).group(1)
     return [
         re.findall(r"<td[^>]*>(.*?)</td>", row)
-        for row in re.findall(r"<tr>(.*?)</tr>", table, re.DOTALL)
+        for row in re.findall(r"<tr>(.*?)</tr>", remove_spans(table), re.DOTALL)
     ]
+
+
+@pytest.mark.parametrize("category", ["", "未分類"])
+def test_未分類の色はグレーになる(category):
+    assert choose_category_class(category) == "cat-none"
+
+
+def test_カテゴリの色は名前から決まりいつも同じになる(client):
+    # "123456789" のcrc32は 0xCBF43926 と決まっていて、8で割った余りは6。
+    # 起動するたびに値が変わる計算に置き換えてしまうと、ここで気付ける
+    assert choose_category_class("123456789") == "cat-6"
+
+    # 一覧と内訳で、同じ色のバッジが出る
+    post(client, "/new", data={**SAMPLE, "category": "動画"})
+    badge = f'<span class="badge {choose_category_class("動画")}">動画</span>'
+    assert client.get("/").text.count(badge) == 2
 
 
 def test_カテゴリを登録して編集できる(client):
     # 前後の空白は取り除く
     post(client, "/new", data={**SAMPLE, "category": " 動画 "})
 
-    assert "<td>動画</td>" in client.get("/").text
+    assert count_cells(client.get("/").text, "動画") == 2  # 一覧と内訳に1つずつ
     assert 'value="動画" aria-describedby="category_note"' in client.get("/1/edit").text
 
     changed = {**SAMPLE, "category": "娯楽"}
     page = post(client, "/1/edit", data=changed, follow_redirects=True).text
 
-    assert "<td>娯楽</td>" in page
-    assert "<td>動画</td>" not in page
+    assert count_cells(page, "娯楽") == 2
+    assert count_cells(page, "動画") == 0
 
 
 def test_登録済みのカテゴリが重複なしで候補に出る(client):
@@ -369,7 +401,7 @@ def test_カテゴリが未入力なら未分類になる(client, category):
     post(client, "/new", data={**SAMPLE, "category": ""})
 
     page = client.get("/").text
-    assert page.count("<td>未分類</td>") == 3  # 一覧に2行、内訳に1行
+    assert count_cells(page, "未分類") == 3  # 一覧に2行、内訳に1行
     assert read_breakdown(page) == [["未分類", "2件", "2,400円", "100.0%"]]
     # 編集のフォームでは空のままにする
     assert 'value="" aria-describedby="category_note"' in client.get("/1/edit").text
@@ -534,12 +566,12 @@ def test_解約済みは合計と内訳と更新日の強調から外れる(clie
     yearly = {"price": "12000", "cycle": "年額", "renewal_date": "2026-01-15"}
     post(client, "/new", data={**SAMPLE, **yearly, "category": "仕事"})
     before = client.get("/").text
-    assert "月額の合計: 2,200円" in before
+    assert "月額の合計: 2,200円" in remove_spans(before)
     assert "本日更新" in before
 
     page = post(client, "/2/cancel", data=CANCEL, follow_redirects=True).text
 
-    assert "月額の合計: 1,200円" in page
+    assert "月額の合計: 1,200円" in remove_spans(page)
     assert "月額に換算" not in page
     assert read_breakdown(page) == [["動画", "1件", "1,200円", "100.0%"]]
     assert "本日更新" not in page
@@ -551,7 +583,7 @@ def test_すべて解約すると合計は0円で内訳を出さない(client):
 
     page = post(client, "/1/cancel", data=CANCEL, follow_redirects=True).text
 
-    assert "月額の合計: 0円" in page
+    assert "月額の合計: 0円" in remove_spans(page)
     assert "カテゴリごとの内訳" not in page
     assert "まだ登録がありません" not in page
 
@@ -825,9 +857,49 @@ def test_画面に推移と来月の予測が出る(client):
     assert len(bars) == 12
     assert bars[0] == "2025年2月: 1,700円"
     assert bars[-2:] == ["2025年12月: 1,700円", "2026年1月: 1,200円"]
-    assert "2026年2月の予測: 1,200円" in page
+    assert "2026年2月の予測: 1,200円" in remove_spans(page)
     assert read_forecast(page) == [["テスト動画", "2026-02-28", "1,200円"]]
     assert "登録した更新日より前も、同じ周期と今の料金で支払っていたもの" in page
+
+
+def test_予測の表の最後に合計が出る(client):
+    post(client, "/new", data=SAMPLE)
+    post(client, "/new", data={**SAMPLE, "price": "500"})
+
+    page = client.get("/").text
+
+    footer = re.search(r"<tfoot>.*?</tfoot>", page, re.DOTALL).group()
+    assert "合計" in footer
+    assert count_cells(footer, "1,700円") == 1
+
+
+def test_月別の金額の一覧はグラフと同じ内容になる(client):
+    # グラフの棒の上では短くなる金額も、一覧では正確に出す
+    post(client, "/new", data={**SAMPLE, "price": "1234567"})
+
+    page = client.get("/").text
+
+    table = re.search(r'<table class="monthly">.*?</table>', page, re.DOTALL).group()
+    cells = re.findall(r"<td[^>]*>(.*?)</td>", table)
+    rows = [f"{month}: {amount}" for month, amount in zip(cells[::2], cells[1::2])]
+    assert rows == read_chart(page)
+    assert rows[-1] == "2026年1月: 1,234,567円"
+
+
+def test_カード型になる表は役割と項目名がHTMLにある(client):
+    # 理由とメモが空でも、マスの数は見出しと同じにして、読み上げで列がずれないようにする
+    post(client, "/new", data={**SAMPLE, "memo": ""})
+    post(client, "/new", data={**SAMPLE, "memo": ""})
+    cancel = {"cancelled_date": "2026-01-10"}
+    page = post(client, "/2/cancel", data=cancel, follow_redirects=True).text
+
+    tables = re.findall(r'<table role="table" class="list.*?</table>', page, re.DOTALL)
+    assert len(tables) == 2
+    for table in tables:
+        headers = re.findall(r'<th role="columnheader"[^>]*>(.*?)</th>', table)
+        assert table.count('<td role="cell"') == len(headers)
+        # 名前と操作のほかは、見出しと同じ項目名が、同じ順に付く
+        assert re.findall(r'<span class="cell-label">(.*?)</span>', table) == headers[1:-1]
 
 
 def test_高額な月が続いても棒の上の金額は短く正確な金額は説明に出る(client):
@@ -856,7 +928,7 @@ def test_すべて0円でも推移と予測を表示できる(client):
     page = client.get("/").text
 
     assert read_chart(page)[-1] == "2026年1月: 0円"
-    assert "2026年2月の予測: 0円" in page
+    assert "2026年2月の予測: 0円" in remove_spans(page)
     assert read_forecast(page) == [["テスト動画", "2026-02-28", "0円"]]
 
 
@@ -865,5 +937,5 @@ def test_すべて解約しても推移は残り予測は0円になる(client):
     page = post(client, "/1/cancel", data=CANCEL, follow_redirects=True).text
 
     assert read_chart(page)[-2:] == ["2025年12月: 1,200円", "2026年1月: 0円"]
-    assert "2026年2月の予測: 0円" in page
+    assert "2026年2月の予測: 0円" in remove_spans(page)
     assert "来月に支払うものはありません" in page

@@ -1,45 +1,337 @@
+/*
+  サブスク管理アプリの見た目。上から順に、
+  1. 色  2. 全体  3. ヘッダーと見出し  4. ボタン  5. サマリーカード  6. パネルと表
+  7. カテゴリの色  8. 内訳の横棒  9. 推移グラフ  10. フォーム  11. スマホなど
+*/
+
+/* ---- 1. 色 ----
+   色には名前を付けて、できるだけここで決める。下では var(--名前) で使う */
+:root {
+  color-scheme: light dark; /* 日付の入力欄など、ブラウザの部品も明暗に合わせる */
+
+  --page: #f4f5f7; /* いちばん後ろの背景 */
+  --surface: #ffffff; /* カードやパネルの背景 */
+  --text: #191919;
+  --muted: #5c5f66; /* 説明など、控えめな文字 */
+  --line: #e4e5e9; /* 区切り線 */
+  --field-line: #85888f; /* 入力欄の枠。背景と見分けられる濃さにする */
+  --hover: #f1f3f7; /* マウスを乗せたときの背景 */
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 5%);
+
+  --accent: #1b64be; /* 主役の色。ボタンと合計のカード */
+  --accent-strong: #0f4a96;
+  --link: #1757ac;
+  --danger: #b3261e;
+  --danger-strong: #8c1d18;
+  --danger-text: #b3261e;
+  --danger-soft: #fdeceb;
+  --soon: #f2a600; /* 更新が近いことを示す色 */
+  --soon-soft: #fff6df;
+
+  --chart: #257de0;
+  --chart-hover: #1757ac;
+  --chart-axis: #a5a8ae;
+
+  /* カテゴリの8色。app.pyのCATEGORY_COLOR_COUNTと数を合わせる */
+  --cat-0: #257de0; /* 青 */
+  --cat-1: #f47230; /* オレンジ */
+  --cat-2: #00b894; /* 青緑 */
+  --cat-3: #f2a600; /* 黄 */
+  --cat-4: #ee7fac; /* ピンク */
+  --cat-5: #008a17; /* 緑 */
+  --cat-6: #6a4ce2; /* 紫 */
+  --cat-7: #ec4647; /* 赤 */
+  --cat-none: #85888f; /* 未分類はグレー */
+  --bar-strength: 68%; /* 内訳の横棒は黒を混ぜて暗くし、下地と見分けやすくする（コントラスト3:1以上） */
+}
+
+/* パソコンやスマホがダークモードのときは、同じ名前の色を差し替える */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0e0f11;
+    --surface: #191919;
+    --text: #efefef;
+    --muted: #a6a8ad;
+    --line: #313236;
+    --field-line: #73767d;
+    --hover: #26272b;
+    --shadow: 0 0 0 1px #2a2b2e; /* 暗い背景では影が見えないので、細い枠にする */
+
+    --link: #84b9f3;
+    --danger-text: #ff9b94;
+    --danger-soft: #3a1d1b;
+    --soon: #d28e05;
+    --soon-soft: #2e2613;
+
+    --chart: #338ced;
+    --chart-hover: #84b9f3;
+    --chart-axis: #5b5e65;
+
+    --cat-0: #338ced;
+    --cat-1: #e76624;
+    --cat-2: #00a888;
+    --cat-3: #d28e05;
+    --cat-4: #e24d8b;
+    --cat-5: #0aac23;
+    --cat-6: #9887ef;
+    --cat-7: #eb6263;
+    --bar-strength: 100%; /* 暗い下地では、元の色のままで見分けられる */
+  }
+}
+
+/* ---- 2. 全体 ---- */
+
+/* 幅の指定に、余白と枠線も含める */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  color: #222;
-  font-family: sans-serif;
+  background: var(--page);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
   line-height: 1.6;
 }
 
-header {
-  padding: 12px 16px;
-  border-bottom: 1px solid #ccc;
-}
-
 main {
-  max-width: 880px;
+  max-width: 1080px;
   margin: 0 auto;
-  padding: 16px;
+  padding: 24px 20px 64px;
 }
 
-h1 {
-  font-size: 1.5rem;
+a {
+  color: var(--link);
 }
 
-h2 {
-  margin: 32px 0 0;
-  font-size: 1.25rem;
+/* キーボードで選んでいる場所を、はっきり見せる */
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
 }
 
-/* 月額の合計と、その下の説明 */
-.total {
-  margin-bottom: 0;
-  font-size: 1.25rem;
-  font-weight: bold;
-}
-
+/* 説明の文 */
 .note {
-  margin-top: 0;
-  color: #555;
+  margin: 0;
+  color: var(--muted);
   font-size: 0.875rem;
 }
 
-/* 画面が狭いときは、表だけを横に動かせるようにする */
+/* 画面には出さず、読み上げにだけ使う文字 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- 3. ヘッダーと見出し ---- */
+.site-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* ヘッダーのリンクは横幅いっぱいなので、選んだときの線が画面の外に出ないよう内側に引く */
+.brand:focus-visible {
+  outline-offset: -3px;
+}
+
+/* 「¥」の四角いマーク */
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+}
+
+/* 画面の名前を左、ボタンを右に置く */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.3;
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+/* ---- 4. ボタン（リンクをボタンの見た目にするときも使う） ---- */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px; /* 指で押しやすい高さ */
+  padding: 8px 20px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--accent-strong);
+}
+
+/* 「やめる」など、主役ではないボタン */
+.button.secondary {
+  border-color: var(--field-line);
+  background: transparent;
+  color: var(--text);
+}
+
+.button.secondary:hover {
+  background: var(--hover);
+}
+
+/* 元に戻せない操作 */
+.button.danger {
+  background: var(--danger);
+}
+
+.button.danger:hover {
+  background: var(--danger-strong);
+}
+
+/* ---- 5. サマリーカード ----
+   1枚が240pxより狭くなるときは、自動で次の行に折り返す */
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.card {
+  min-width: 0; /* 長い名前があっても、カードが広がらないようにする */
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.stat {
+  margin: 0 0 6px;
+}
+
+.stat-label {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.stat-value {
+  display: block;
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.stat-unit {
+  margin-left: 4px;
+  font-size: 1rem;
+}
+
+/* 月額の合計は、いちばん目立つように色を付ける */
+.card-main {
+  background: var(--accent);
+  color: #fff;
+}
+
+.card-main .stat-label,
+.card-main .note {
+  color: #fff;
+}
+
+/* 更新が近いものがあるときは、左に黄色い線を付ける */
+.card-alert {
+  border-left: 5px solid var(--soon);
+}
+
+.next-renewal {
+  overflow-wrap: anywhere;
+}
+
+.soon-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.soon-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 長い名前は「…」で省略する（全部の名前は下の一覧で読める） */
+.soon-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.soon-days {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+/* ---- 6. パネルと表 ---- */
+.panel {
+  margin: 0 0 20px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* 契約中のものがないときの案内 */
+.empty {
+  padding: 40px 20px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 入りきらないときは、ページ全体ではなく表だけを横に動かす */
 .table-wrap {
+  position: relative; /* 読み上げ用に隠した文字が、ページの横幅を広げないようにする */
+  margin-top: 12px;
   overflow-x: auto;
 }
 
@@ -50,94 +342,489 @@ table {
 
 th,
 td {
-  padding: 8px;
-  border-bottom: 1px solid #ccc;
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   white-space: nowrap;
 }
 
-td.price,
-.number {
+th {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tbody tr:hover {
+  background: var(--hover);
+}
+
+/* 表の最後の合計 */
+tfoot th,
+tfoot td {
+  border-top: 2px solid var(--line);
+  border-bottom: 0;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* カード型のときの項目名。ふつうの表では、見出しの行があるので出さない */
+.cell-label {
+  display: none;
+}
+
+/* 数字は右にそろえ、桁の幅も同じにして比べやすくする */
+th.number,
+td.number {
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 内訳と予測は列が少ないので、広がりすぎないようにする */
-.breakdown,
-.forecast {
-  max-width: 560px;
+td.name {
+  min-width: 8em;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-/* 支出の推移グラフ。狭い画面では縮めすぎず、横に動かして見る */
-.chart {
-  display: block;
-  width: 100%;
-  min-width: 760px;
-}
-
-.chart text {
-  fill: #555;
-  font-size: 12px;
-}
-
-.chart .chart-value {
-  fill: #222;
-}
-
-.chart-grid {
-  stroke: #ddd;
-}
-
-.chart-bar {
-  fill: #2a78d6;
-}
-
-.chart-month:hover .chart-bar {
-  fill: #1c5cab;
-}
-
-/* 更新が近い行は、背景に色を付けて目立たせる */
-tr.soon {
-  background: #fff4d6;
-}
-
-/* 「本日更新」「もうすぐ更新」は日付の下の行に出し、表の横幅が広がらないようにする */
-.renewal-label {
-  display: block;
-}
-
-/* 解約済みの表は文字を灰色にして、契約中と見分けやすくする */
-.cancelled {
-  color: #555;
+td.price {
+  font-weight: 600;
 }
 
 /* メモと解約の理由は、改行をそのまま見せ、長ければ折り返す */
 td.memo {
-  min-width: 160px;
+  min-width: 140px;
+  color: var(--muted);
+  font-size: 0.875rem;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 更新が近い行は、背景と左の線で目立たせる */
+tbody tr.soon,
+tbody tr.soon:hover {
+  background: var(--soon-soft);
+}
+
+tr.soon td:first-child {
+  box-shadow: inset 4px 0 var(--soon);
+}
+
+/* 「もうすぐ更新」の札。日付の下の行に出す */
+.renewal-label {
+  display: block;
+  width: fit-content;
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: #fbb315;
+  color: #191919;
+  font-size: 0.75rem;
+}
+
+/* 当日の「本日更新」は、さらに強い赤にする */
+.renewal-label.today {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* 編集、解約、削除 */
+.row-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.row-actions a {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+
+.row-actions a:hover {
+  border-color: currentcolor;
+}
+
+.row-actions .delete-link {
+  color: var(--danger-text);
+}
+
+/* 解約済みは、影をなくし、文字とバッジを灰色にして控えめにする */
+.panel-quiet {
+  border: 1px solid var(--line);
+  background: transparent;
+  box-shadow: none;
+}
+
+.cancelled td {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.cancelled .badge {
+  color: var(--muted);
+  filter: grayscale(1);
+}
+
+/* ---- 7. カテゴリの色 ----
+   バッジと横棒に同じクラスを付け、--cat に色を入れて使い回す */
+.cat-0 { --cat: var(--cat-0); }
+.cat-1 { --cat: var(--cat-1); }
+.cat-2 { --cat: var(--cat-2); }
+.cat-3 { --cat: var(--cat-3); }
+.cat-4 { --cat: var(--cat-4); }
+.cat-5 { --cat: var(--cat-5); }
+.cat-6 { --cat: var(--cat-6); }
+.cat-7 { --cat: var(--cat-7); }
+.cat-none { --cat: var(--cat-none); }
+
+/* 背景はカテゴリの色を薄く混ぜ、文字は普段の色のままにして読みやすくする */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 16em;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cat) 16%, var(--surface));
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* バッジの左の丸 */
+.badge::before {
+  content: "";
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cat);
+}
+
+/* ---- 8. 内訳の横棒 ---- */
+.breakdown .share {
+  width: 45%;
+}
+
+.share-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 横棒の下地。この幅が100%になる */
+.share-track {
+  flex: 1;
+  min-width: 40px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.share-bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: color-mix(in srgb, var(--cat) var(--bar-strength), #000);
+}
+
+.share-text {
+  min-width: 3.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 9. 推移グラフ ----
+   狭い画面では縮めすぎず、横に動かして見る */
+.chart {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+}
+
+.chart text {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+/* 棒の上の金額 */
+.chart .chart-value {
+  fill: var(--text);
+  font-weight: 600;
+}
+
+.chart-grid {
+  stroke: var(--line);
+}
+
+/* 0円の線 */
+.chart-axis {
+  stroke: var(--chart-axis);
+}
+
+.chart-bar {
+  fill: var(--chart);
+}
+
+.chart-hit {
+  fill: transparent;
+}
+
+.chart-month:hover .chart-bar {
+  fill: var(--chart-hover);
+}
+
+/* 月別の金額。月と金額が離れすぎないように、幅をおさえる */
+.monthly {
+  max-width: 320px;
+  margin-top: 8px;
+}
+
+/* 「月別の金額」と「計算のしかた」の折りたたみ */
+details {
+  margin-top: 12px;
+}
+
+summary {
+  width: fit-content;
+  color: var(--link);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+details ul {
+  margin-top: 8px;
+  padding-left: 1.5em;
+}
+
+/* ---- 10. フォーム ---- */
+.form-panel {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 28px;
+}
+
+/* 確認の画面の「〜しますか？」 */
+.question {
+  margin: 0 0 8px;
   overflow-wrap: anywhere;
 }
 
 label {
   display: block;
-  margin-top: 12px;
+  margin: 20px 0 6px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+form > label:first-of-type {
+  margin-top: 0;
+}
+
+/* 説明のすぐ下にフォームやエラーが続くときは、間を空ける */
+.note + form,
+.note + .errors {
+  margin-top: 20px;
 }
 
 input,
 select,
 textarea {
-  box-sizing: border-box;
   width: 100%;
-  max-width: 400px;
-  padding: 8px;
-  font: inherit;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit; /* 16pxより小さくすると、iPhoneで入力時に画面が拡大される */
 }
 
-button {
-  padding: 8px 16px;
-  font: inherit;
+textarea {
+  display: block;
+  resize: vertical;
 }
 
-.errors,
-.danger {
-  color: #b00020;
+form .note {
+  margin-top: 6px;
+}
+
+/* 2つの入力欄を横に並べる */
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+/* 入力の間違いの一覧 */
+.errors {
+  margin: 0 0 20px;
+  padding: 12px 16px 12px 32px;
+  border-left: 4px solid var(--danger-text);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+/* ---- 11. スマホなど ---- */
+
+/* 幅720px以下 */
+@media (max-width: 720px) {
+  main {
+    padding: 16px 12px 48px;
+  }
+
+  .brand {
+    padding: 10px 12px;
+  }
+
+  .panel {
+    padding: 16px;
+  }
+
+  th,
+  td {
+    padding: 10px 6px;
+  }
+
+  /* 内訳は、割合の数字を横棒の下に置いて幅を節約する */
+  .breakdown .share {
+    width: auto;
+  }
+
+  .share-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .share-track {
+    flex: none;
+  }
+
+  /* 契約中と解約済みの表は、1件を1枚のカードにして縦に並べる */
+  .list,
+  .list tbody,
+  .list tr,
+  .list td {
+    display: block;
+  }
+
+  /* 項目名は各行に出すので、見出しの行は見えなくする（読み上げには残す） */
+  .list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .list tr {
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  .list tr:last-child {
+    margin-bottom: 0;
+  }
+
+  /* 左の線はカードの枠で付けるので、パソコン用の線は消す */
+  .list tr.soon {
+    border-left: 4px solid var(--soon);
+  }
+
+  .list tr.soon td:first-child {
+    box-shadow: none;
+  }
+
+  .list td {
+    padding: 4px 0;
+    border: 0;
+  }
+
+  .list td.name {
+    font-size: 1.0625rem;
+  }
+
+  /* 項目名（cell-label）を左、値を右に置く */
+  .list td.labeled {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .cell-label {
+    display: block;
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+
+  .renewal-label {
+    margin-left: auto;
+  }
+
+  /* メモや理由が空なら、その行を見えなくする。
+     display: none にすると読み上げで列がずれるので、小さくして隠す */
+  .list td.no-value {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* 指で押しやすいように、3つのボタンを大きく並べる */
+  .row-actions {
+    margin-top: 8px;
+  }
+
+  .row-actions a {
+    flex: auto;
+    padding: 10px 4px;
+    text-align: center;
+  }
+
+  .form-panel {
+    padding: 20px 16px;
+  }
+}
+
+/* とても狭い画面では、料金と支払い周期も縦に並べる */
+@media (max-width: 420px) {
+  .form-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+/* Windowsのハイコントラストでは背景の色が消えるので、色が意味を持つ部分だけ残す */
+@media (forced-colors: active) {
+  .share-track,
+  .share-bar,
+  .badge::before,
+  .chart-bar {
+    forced-color-adjust: none;
+  }
 }
