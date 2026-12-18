@@ -1,4 +1,4 @@
-# Substrack 仕様書
+# サブスク 仕様書
 
 ## 1. これは何か（一行）
 
@@ -56,10 +56,14 @@
 | id | int (PK) | 主キー |
 | name | str | サービス名（例: Netflix） |
 | price | numeric | 金額（例: 1490） |
-| currency | str | 通貨コード（既定: JPY） |
+| currency | str | 通貨コード（いまは JPY だけ受け付ける） |
 | billing_cycle | str | monthly / yearly |
-| next_billing_date | date | 次回請求日 |
-| category | str (nullable) | カテゴリ（video 等） |
+| billing_anchor_date | date (nullable) | 請求日の基準日。書き換えず、次の請求日はここから毎回計算する |
+| category | str (nullable) | カテゴリ（動画 等） |
+| status | str | active / canceled |
+| canceled_on | date (nullable) | 解約した日 |
+| cancel_url | str (nullable) | 解約ページのURL |
+| memo | str (nullable) | メモ |
 | created_at | datetime | 作成日時 |
 | updated_at | datetime | 更新日時 |
 
@@ -74,12 +78,13 @@
 | GET | /api/subscriptions/:id | 1件取得 |
 | PUT | /api/subscriptions/:id | 更新 |
 | DELETE | /api/subscriptions/:id | 削除 |
-| GET | /api/summary | 月額合計・年額換算を返す |
+| GET | /api/summary | 月平均・今月の請求額・年額・カテゴリ別を返す（契約中のみ） |
+| GET | /api/export | 全件を CSV で書き出す |
 
 ## 8. 画面（フェーズ1）
 
-- ダッシュボード: 月額合計 / 年額換算 + サブスク一覧
-- 追加・編集フォーム（モーダル or 別画面）
+- ダッシュボード: 合計3つ + 7日以内の更新 + 一覧 + カテゴリ別 + 解約済み
+- 追加・編集フォーム（モーダル）
 
 ## 9. 完成の受け入れ条件（フェーズ1）
 

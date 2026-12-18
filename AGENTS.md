@@ -1,4 +1,4 @@
-# AGENTS.md — Substrack
+# AGENTS.md — サブスク
 
 このファイルを Codex を含む開発エージェント向けの継続的な作業指示の正本とする。作業前に本ファイルと `docs/spec.md` を読む。
 

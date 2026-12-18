@@ -2,6 +2,7 @@
 from flask import Flask
 
 from config import get_config
+from .errors import register_error_handlers
 from .extensions import db, migrate, cors
 
 
@@ -24,10 +25,13 @@ def create_app(config_class=None):
     # Blueprint 登録
     from .blueprints.subscriptions import bp as subscriptions_bp
     from .blueprints.summary import bp as summary_bp
+    from .blueprints.export import bp as export_bp
     from .blueprints.health import bp as health_bp
 
     app.register_blueprint(subscriptions_bp)
     app.register_blueprint(summary_bp)
+    app.register_blueprint(export_bp)
     app.register_blueprint(health_bp)
+    register_error_handlers(app)
 
     return app
