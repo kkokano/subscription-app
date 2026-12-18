@@ -3,6 +3,7 @@
 import re
 import sqlite3
 from datetime import date
+from io import BytesIO
 
 import pytest
 
@@ -939,3 +940,133 @@ def test_すべて解約しても推移は残り予測は0円になる(client):
     assert read_chart(page)[-2:] == ["2025年12月: 1,200円", "2026年1月: 0円"]
     assert "2026年2月の予測: 0円" in remove_spans(page)
     assert "来月に支払うものはありません" in page
+
+
+CSV_HEADER = "名前,料金,周期,更新日,カテゴリ,メモ,解約日\n"
+CSV_ROW = '架空動画,800,月額,2026-01-15,娯楽,"家族,共用",\n'
+
+
+def upload_csv(client, content):
+    return post(client, "/import", {"file": (BytesIO(content), "sample.csv")})
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_CSVで契約中と解約済みを登録(client, encoding):
+    assert 'href="/import"' in client.get("/").text
+    page = client.get("/import").text
+    assert CSV_HEADER in page
+    assert read_token(page)
+    content = CSV_HEADER + CSV_ROW + "架空学習,6000,年額,2025-01-01,,,2026-01-15"
+    response = upload_csv(client, content.encode(encoding))
+    assert response.status_code == 302
+    active, cancelled = split_page(client.get("/").text)
+    assert "架空動画" in active and "家族,共用" in active
+    assert "架空学習" in cancelled and "架空学習" not in active
+
+
+def test_CSVの解約日列を省略できる(client):
+    content = "名前,料金,周期,更新日,カテゴリ,メモ\n架空動画,0,月額,2026-01-15,,"
+    assert upload_csv(client, content.encode()).status_code == 302
+    assert "架空動画" in client.get("/").text
+
+
+def test_CSVのエラー行を示し全件を中止(client):
+    content = (
+        CSV_HEADER + CSV_ROW.replace("家族,共用", "家族\n共用")
+        + ",-1,週額,2026-02-30,,,\n"
+        + "架空学習,500,年額,2025-01-01,,,2026-01-16\n"
+        + "列不足,100\n"
+    )
+    response = upload_csv(client, content.encode())
+    assert response.status_code == 400
+    assert "4行目：名前" in response.text
+    assert "料金は0" in response.text
+    assert "支払い周期は" in response.text
+    assert "更新日を正しい" in response.text
+    assert "5行目：解約日は今日まで" in response.text
+    assert "6行目：列数" in response.text
+    assert "まだ登録がありません" in client.get("/").text
+
+
+@pytest.mark.parametrize("content", [
+    b"\xff", b"", CSV_HEADER.encode(), CSV_ROW.encode(),
+    (CSV_HEADER + '"abc').encode(),
+    (CSV_HEADER + CSV_ROW.replace("2026-01-15", "20260115")).encode(),
+])
+def test_CSVの形式エラー(client, content):
+    assert upload_csv(client, content).status_code == 400
+
+
+def test_CSVにもトークンが必要(client):
+    client.get("/import")
+    data = {"file": (BytesIO((CSV_HEADER + CSV_ROW).encode()), "sample.csv")}
+    assert client.post("/import", data=data).status_code == 400
+    assert "まだ登録がありません" in client.get("/").text
+
+
+@pytest.mark.parametrize("extra", [1, 100_000])
+def test_CSVのサイズ超過(client, extra):
+    response = upload_csv(client, b"x" * (1024 * 1024 + extra))
+    assert response.status_code == 413
+    assert "1 MiB" in response.text
+
+
+def test_CSVはメモ内の改行を除いて1000行まで登録できる(client):
+    row = CSV_ROW.replace("家族,共用", "家族\r\n共用")
+    content = CSV_HEADER + row * 1000
+    response = upload_csv(client, (content + CSV_ROW).encode())
+    assert response.status_code == 400
+    assert "1000行以内" in response.text
+    assert "まだ登録がありません" in client.get("/").text
+    assert upload_csv(client, content.encode()).status_code == 302
+
+
+def test_CSVのエラーは最初の20件まで(client):
+    response = upload_csv(client, (CSV_HEADER + "列不足\n" * 21).encode())
+    assert response.status_code == 400
+    assert response.text.count("行目：列数") == 20
+    assert "21行目：列数" in response.text
+
+
+@pytest.mark.parametrize("field, original, invalid, message", [
+    ("renewal_date", "2026-01-15", "0001-01-01", "2000年1月1日以降"),
+    ("renewal_date", "2026-01-15", "1999-12-31", "2000年1月1日以降"),
+    ("name", "架空動画", "架空\x00動画", "名前に制御文字"),
+    ("category", "娯楽", "\t娯楽", "カテゴリに制御文字"),
+    ("memo", "家族,共用", "共用\x7f", "メモに制御文字"),
+])
+def test_CSVとフォームで不正な入力を拒否(client, field, original, invalid, message):
+    content = CSV_HEADER + CSV_ROW.replace(original, invalid)
+    response = upload_csv(client, content.encode())
+    assert response.status_code == 400
+    assert message in response.text
+    response = post(client, "/new", {**SAMPLE, field: invalid})
+    assert response.status_code == 400
+    assert message in response.text
+    assert "まだ登録がありません" in client.get("/").text
+
+
+def test_CSVファイル未選択(client):
+    response = post(client, "/import", {"file": (BytesIO(), "")})
+    assert response.status_code == 400
+    assert "CSVを選んでください" in response.text
+
+
+def test_CSVの不正なトークンを拒否(client):
+    client.get("/import")
+    data = {
+        "csrf_token": "invalid",
+        "file": (BytesIO((CSV_HEADER + CSV_ROW).encode()), "sample.csv"),
+    }
+    assert client.post("/import", data=data).status_code == 400
+    assert "まだ登録がありません" in client.get("/").text
+
+
+def test_CSVの失敗時に既存の契約を保持する(client):
+    response = post(client, "/new", {**SAMPLE, "renewal_date": "2000-01-01"})
+    assert response.status_code == 302
+    before = client.get("/").text
+    assert SAMPLE["name"] in before
+    content = CSV_HEADER + CSV_ROW + "列不足\n"
+    assert upload_csv(client, content.encode()).status_code == 400
+    assert client.get("/").text == before

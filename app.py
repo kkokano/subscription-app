@@ -1,8 +1,11 @@
 """サブスク管理アプリの本体。画面ごとの処理とデータベースの読み書きをまとめている。"""
 
 import calendar
+import csv
+import io
 import secrets
 import sqlite3
+import unicodedata
 import zlib
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -20,6 +23,10 @@ from flask import (
     url_for,
 )
 
+MAX_CSV_BYTES = 1024 * 1024
+MAX_CSV_ROWS = 1000
+MAX_CSV_ERRORS = 20
+CSV_HEADER = ["名前", "料金", "周期", "更新日", "カテゴリ", "メモ", "解約日"]
 CYCLES = ["月額", "年額"]
 MAX_PRICE = 9_999_999
 MAX_NAME_LENGTH = 100
@@ -122,18 +129,26 @@ def check_csrf_token():
 # ---- 入力のチェック ----
 
 
-def read_form():
-    """フォームの入力を読み取り、（入力された値, エラー文のリスト）を返す。"""
+def validate_subscription(data):
+    """フォームまたはCSVの入力を読み取り、（入力された値, エラー文のリスト）を返す。"""
     values = {
-        "name": request.form.get("name", "").strip(),
-        "price": request.form.get("price", "").strip(),
-        "cycle": request.form.get("cycle", ""),
-        "renewal_date": request.form.get("renewal_date", ""),
-        "category": request.form.get("category", "").strip(),
+        "name": data.get("name", "").strip(),
+        "price": data.get("price", "").strip(),
+        "cycle": data.get("cycle", ""),
+        "renewal_date": data.get("renewal_date", ""),
+        "category": data.get("category", "").strip(),
         # ブラウザは改行を2文字（\r\n）で送るので、1文字にそろえてから数える
-        "memo": request.form.get("memo", "").replace("\r\n", "\n").strip(),
+        "memo": data.get("memo", "").replace("\r\n", "\n").strip(),
     }
     errors = []
+
+    # stripで先頭や末尾の制御文字が消える前の入力を調べる
+    for field, label in (("name", "名前"), ("category", "カテゴリ"), ("memo", "メモ")):
+        text = data.get(field, "")
+        if field == "memo":
+            text = text.replace("\r\n", "").replace("\n", "")
+        if any(unicodedata.category(char) == "Cc" for char in text):
+            errors.append(f"{label}に制御文字は使えません。")
 
     if not values["name"]:
         errors.append("名前を入力してください。")
@@ -155,7 +170,10 @@ def read_form():
 
     try:
         # 2026-02-30 のような、存在しない日付もここでエラーになる
-        values["renewal_date"] = date.fromisoformat(values["renewal_date"]).isoformat()
+        renewal = date.fromisoformat(values["renewal_date"])
+        values["renewal_date"] = renewal.isoformat()
+        if renewal.year < 2000:
+            errors.append("更新日は2000年1月1日以降にしてください。")
     except ValueError:
         errors.append("更新日を正しい日付で入力してください。")
 
@@ -171,11 +189,11 @@ def read_form():
     return values, errors
 
 
-def read_cancel_form(today):
-    """解約のフォームの入力を読み取り、（入力された値, エラー文のリスト）を返す。"""
+def validate_cancellation(data, today):
+    """解約の入力を読み取り、（入力された値, エラー文のリスト）を返す。"""
     values = {
-        "cancelled_date": request.form.get("cancelled_date", ""),
-        "cancel_reason": request.form.get("cancel_reason", "").strip(),
+        "cancelled_date": data.get("cancelled_date", ""),
+        "cancel_reason": data.get("cancel_reason", "").strip(),
     }
     errors = []
 
@@ -193,6 +211,68 @@ def read_cancel_form(today):
         errors.append(f"理由は{MAX_REASON_LENGTH}文字以内で入力してください。")
 
     return values, errors
+
+
+def read_csv(content, today):
+    """全行を確認し、登録するデータとエラーを返す。"""
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return [], ["CSVをUTF-8で保存してください。"]
+
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    rows = []
+    errors = []
+    line = 1
+    try:
+        header = next(reader, None)
+        if header not in (CSV_HEADER, CSV_HEADER[:-1]):
+            return [], ["1行目のヘッダーを見本に合わせてください。"]
+
+        row_count = 0
+        while len(errors) < MAX_CSV_ERRORS:
+            # メモに改行があっても、データが始まる行を示す
+            line = reader.line_num + 1
+            row = next(reader, None)
+            if row is None:
+                break
+            row_count += 1
+            if row_count > MAX_CSV_ROWS:
+                errors.append(f"ヘッダーを除いて{MAX_CSV_ROWS}行以内にしてください。")
+                break
+            if not row:
+                continue
+            if len(row) != len(header):
+                errors.append(f"{line}行目：列数をヘッダーと合わせてください。")
+                continue
+
+            name, price, cycle, renewal, category, memo = row[:6]
+            cancelled = row[6] if len(row) == 7 else ""
+            values, reasons = validate_subscription({
+                "name": name, "price": price, "cycle": cycle,
+                "renewal_date": renewal, "category": category, "memo": memo,
+            })
+            values["cancelled_date"] = cancelled
+            if cancelled:
+                cancel_values, cancel_errors = validate_cancellation(values, today)
+                values.update(cancel_values)
+                reasons.extend(cancel_errors)
+
+            # fromisoformatはハイフンのない日付なども受け付ける
+            if renewal != values["renewal_date"]:
+                reasons.append("更新日はYYYY-MM-DD形式で入力してください。")
+            if cancelled != values["cancelled_date"]:
+                reasons.append("解約日はYYYY-MM-DD形式で入力してください。")
+            if reasons:
+                errors.append(f"{line}行目：" + "".join(reasons))
+            else:
+                rows.append(values)
+    except csv.Error:
+        errors.append(f"{line}行目：CSVの引用符や項目の長さを確認してください。")
+
+    if not rows and not errors:
+        errors.append("2行目以降に登録するデータを入力してください。")
+    return rows, errors
 
 
 # ---- 料金の計算 ----
@@ -496,6 +576,8 @@ def create_app(database=None, get_today=date.today):
     app.before_request(check_csrf_token)
     # テンプレートの中で使えるようにする
     app.jinja_env.globals["csrf_token"] = get_csrf_token
+    app.jinja_env.globals["MAX_CSV_ROWS"] = MAX_CSV_ROWS
+    app.jinja_env.globals["MAX_CSV_ERRORS"] = MAX_CSV_ERRORS
     app.jinja_env.globals["MAX_NAME_LENGTH"] = MAX_NAME_LENGTH
     app.jinja_env.globals["MAX_MEMO_LENGTH"] = MAX_MEMO_LENGTH
     app.jinja_env.globals["MAX_CATEGORY_LENGTH"] = MAX_CATEGORY_LENGTH
@@ -540,13 +622,49 @@ def create_app(database=None, get_today=date.today):
             has_yearly=any(row["cycle"] == "年額" for row in active),
         )
 
+    # CSRFチェックでフォームを読み込む前に、送信全体にも上限を設ける
+    app.config["MAX_CONTENT_LENGTH"] = MAX_CSV_BYTES + 64 * 1024
+
+    @app.errorhandler(413)
+    def too_large(error):
+        if request.endpoint == "import_csv":
+            return render_template("import.html", errors=["CSVは1 MiB以内にしてください。"]), 413
+        return error
+
+    @app.route("/import", methods=["GET", "POST"])
+    def import_csv():
+        """CSVに誤りがなければ、全件をまとめて登録する。"""
+        if request.method == "GET":
+            return render_template("import.html", errors=[])
+
+        upload = request.files.get("file")
+        if not upload:
+            return render_template("import.html", errors=["CSVを選んでください。"]), 400
+        content = upload.read(MAX_CSV_BYTES + 1)
+        if len(content) > MAX_CSV_BYTES:
+            abort(413)
+
+        rows, errors = read_csv(content, get_today())
+        if errors:
+            return render_template("import.html", errors=errors), 400
+
+        with get_db() as db:
+            db.executemany(
+                """
+                INSERT INTO subscriptions (name, price, cycle, renewal_date, category, memo, cancelled_date)
+                VALUES (:name, :price, :cycle, :renewal_date, :category, :memo, :cancelled_date)
+                """,
+                rows,
+            )
+        return redirect(url_for("index"))
+
     @app.route("/new", methods=["GET", "POST"])
     def new():
         """登録。GETなら空のフォームを出し、POSTなら保存する。"""
         if request.method == "GET":
             return render_form("サブスクの登録", values={}, errors=[])
 
-        values, errors = read_form()
+        values, errors = validate_subscription(request.form)
         if errors:
             # 入力した内容を残したまま、フォームを出し直す
             return render_form("サブスクの登録", values, errors), 400
@@ -569,7 +687,7 @@ def create_app(database=None, get_today=date.today):
         if request.method == "GET":
             return render_form("サブスクの編集", values=subscription, errors=[])
 
-        values, errors = read_form()
+        values, errors = validate_subscription(request.form)
         if errors:
             return render_form("サブスクの編集", values, errors), 400
 
@@ -612,7 +730,7 @@ def create_app(database=None, get_today=date.today):
             values = {"cancelled_date": today.isoformat(), "cancel_reason": ""}
             return render_cancel_form(subscription, values, [], today)
 
-        values, errors = read_cancel_form(today)
+        values, errors = validate_cancellation(request.form, today)
         if errors:
             return render_cancel_form(subscription, values, errors, today), 400
 

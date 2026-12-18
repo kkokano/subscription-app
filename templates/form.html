@@ -35,8 +35,8 @@
     </div>
 
     <label for="renewal_date">更新日</label>
-    <input id="renewal_date" name="renewal_date" type="date" value="{{ values.renewal_date }}" aria-describedby="renewal_date_note" required>
-    <p id="renewal_date_note" class="note">計算の基準になる日です。この日を過ぎると、一覧には、支払い周期で進めた「次の更新日」を表示します。</p>
+    <input id="renewal_date" name="renewal_date" type="date" min="2000-01-01" value="{{ values.renewal_date }}" aria-describedby="renewal_date_note" required>
+    <p id="renewal_date_note" class="note">計算の基準になる日です。2000年1月1日以降の日付を入力してください。この日を過ぎると、一覧には、支払い周期で進めた「次の更新日」を表示します。</p>
 
     <label for="category">カテゴリ（なくてもよい）</label>
     <input id="category" name="category" list="categories" maxlength="{{ MAX_CATEGORY_LENGTH }}" value="{{ values.category }}" aria-describedby="category_note">

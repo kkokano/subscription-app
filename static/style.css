@@ -828,3 +828,8 @@ form .note {
     forced-color-adjust: none;
   }
 }
+
+.csv-sample {
+  overflow-x: auto;
+  font-size: 0.875rem;
+}
