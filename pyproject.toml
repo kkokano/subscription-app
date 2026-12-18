@@ -1,0 +1,19 @@
+[project]
+name = "subscription-manager"
+version = "0.1.0"
+description = "契約しているサブスクの料金と更新日をまとめて見るアプリ"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "flask>=3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+# テストから app.py を読み込めるようにする
+pythonpath = ["."]
+testpaths = ["tests"]

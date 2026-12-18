@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}サブスクの一覧{% endblock %}
+
+{% block content %}
+<p><a href="{{ url_for('new') }}">新しく登録する</a></p>
+
+{% if subscriptions %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>名前</th>
+        <th>料金</th>
+        <th>支払い周期</th>
+        <th>更新日</th>
+        <th>メモ</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for subscription in subscriptions %}
+      <tr>
+        <td>{{ subscription.name }}</td>
+        <td class="price">{{ "{:,}".format(subscription.price) }}円</td>
+        <td>{{ subscription.cycle }}</td>
+        <td>{{ subscription.renewal_date }}</td>
+        <td class="memo">{{ subscription.memo }}</td>
+        <td>
+          <a href="{{ url_for('edit', subscription_id=subscription.id) }}">編集</a>
+          <a href="{{ url_for('delete', subscription_id=subscription.id) }}">削除</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p>まだ登録がありません。</p>
+{% endif %}
+{% endblock %}

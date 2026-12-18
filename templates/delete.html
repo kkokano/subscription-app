@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}削除の確認{% endblock %}
+
+{% block content %}
+<p>「{{ subscription.name }}」を削除しますか？ 削除すると元に戻せません。</p>
+
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="danger">削除する</button>
+  <a href="{{ url_for('index') }}">やめる</a>
+</form>
+{% endblock %}
