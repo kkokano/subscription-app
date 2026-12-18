@@ -61,9 +61,38 @@ td.price,
   text-align: right;
 }
 
-/* 内訳は列が少ないので、広がりすぎないようにする */
-.breakdown {
+/* 内訳と予測は列が少ないので、広がりすぎないようにする */
+.breakdown,
+.forecast {
   max-width: 560px;
+}
+
+/* 支出の推移グラフ。狭い画面では縮めすぎず、横に動かして見る */
+.chart {
+  display: block;
+  width: 100%;
+  min-width: 760px;
+}
+
+.chart text {
+  fill: #555;
+  font-size: 12px;
+}
+
+.chart .chart-value {
+  fill: #222;
+}
+
+.chart-grid {
+  stroke: #ddd;
+}
+
+.chart-bar {
+  fill: #2a78d6;
+}
+
+.chart-month:hover .chart-bar {
+  fill: #1c5cab;
 }
 
 /* 更新が近い行は、背景に色を付けて目立たせる */

@@ -27,6 +27,16 @@ MAX_CATEGORY_LENGTH = 50
 MAX_REASON_LENGTH = 200
 UNCATEGORIZED = "未分類"  # カテゴリが空のものを、画面でこう表示する
 SOON_DAYS = 7  # 更新日がこの日数以内なら「もうすぐ更新」（当日は「本日更新」）と表示する
+HISTORY_MONTHS = 12  # 支出の推移で見せる月数（今月を含む）
+
+# 推移グラフ（SVG）の寸法。SVGの座標は左上が (0, 0) で、yは下に行くほど大きくなる
+CHART_WIDTH = 848
+CHART_LEFT = 88  # 棒を描く範囲の左端。これより左に、目盛りの金額を書く
+CHART_TOP = 24  # いちばん上の目盛りの高さ。棒の上に金額を書けるように空けておく
+CHART_BOTTOM = 224  # 0円の線の高さ。これより下に、月の名前を書く
+CHART_BAR_WIDTH = 24
+CHART_MIN_BAR_HEIGHT = 3  # 支出が少ない月でも、0円の月と見分けられるようにする
+CHART_TICKS = 4  # 0円より上の目盛りの数
 
 
 # ---- データベース ----
@@ -291,6 +301,140 @@ def add_renewal_info(subscriptions, today):
     return sorted(rows, key=lambda row: (row["next_renewal"], row["id"]))
 
 
+# ---- 支出の推移と予測 ----
+
+
+def find_payment_date(subscription, month_start):
+    """その月（month_startは月の1日）に支払いがあれば支払日を、なければNoneを返す。
+
+    月額は毎月、年額は登録された更新日と同じ月に、1回だけ支払う。
+    開始日の記録はないので、登録された更新日より前も同じ周期で支払っていたものとする。
+    """
+    registered_date = date.fromisoformat(subscription["renewal_date"])
+    # 登録された更新日の月から何か月後か。前の月ならマイナスになる
+    months = (month_start.year - registered_date.year) * 12 + (
+        month_start.month - registered_date.month
+    )
+    if subscription["cycle"] == "年額" and months % 12 != 0:
+        return None
+
+    payment_date = add_months(registered_date, months)
+    cancelled_date = subscription["cancelled_date"]
+    # 解約日より後の支払いはない。解約日と同じ日の支払いは、あったものとして数える
+    if cancelled_date and payment_date > date.fromisoformat(cancelled_date):
+        return None
+    return payment_date
+
+
+def list_payments(subscriptions, month_start):
+    """その月に発生する支払いを、支払日の早い順のリストで返す。"""
+    payments = []
+    for subscription in subscriptions:
+        payment_date = find_payment_date(subscription, month_start)
+        if payment_date is not None:
+            payments.append(
+                {
+                    "name": subscription["name"],
+                    "price": subscription["price"],
+                    "date": payment_date,
+                }
+            )
+    return sorted(payments, key=lambda payment: (payment["date"], payment["name"]))
+
+
+def calculate_spending_history(subscriptions, today):
+    """今月までの12か月について、月ごとの支出の合計を、古い順のリストで返す。"""
+    this_month = today.replace(day=1)
+    history = []
+    for months_ago in reversed(range(HISTORY_MONTHS)):
+        month = add_months(this_month, -months_ago)
+        total = sum(payment["price"] for payment in list_payments(subscriptions, month))
+        history.append({"month": month, "total": total})
+    return history
+
+
+def calculate_forecast(active_subscriptions, today):
+    """来月の支払いの内訳と合計を返す。契約中のものだけを渡して使う。"""
+    next_month = add_months(today.replace(day=1), 1)
+    payments = list_payments(active_subscriptions, next_month)
+    return {
+        "month": next_month,
+        "payments": payments,
+        "total": sum(payment["price"] for payment in payments),
+    }
+
+
+def choose_tick_step(max_total):
+    """グラフの目盛りの間隔（円）を、100、200、500、1000、2000、…の中から選ぶ。
+
+    いちばん上の目盛りが、最大の金額以上になる最小の間隔を返す。
+    最小が100円なので、全部0円のときも、あとで0で割ることはない。
+    """
+    base = 100
+    while True:
+        for step in [base, base * 2, base * 5]:
+            if step * CHART_TICKS >= max_total:
+                return step
+        base *= 10
+
+
+def format_chart_amount(amount):
+    """グラフに書く金額を返す。100万円以上は、隣の月と重ならないように「123.4万」と短くする。
+
+    小数第2位から先は切り捨てる。四捨五入すると、1億円の手前が「10,000万」になってしまう。
+    """
+    if amount < 1_000_000:
+        return f"{amount:,}"
+    if amount < 100_000_000:
+        unit, unit_name = 10_000, "万"
+    else:
+        unit, unit_name = 100_000_000, "億"
+    # 小数の誤差が出ないように、整数のまま、単位の10分の1がいくつ入るかを数える
+    whole, tenth = divmod(amount // (unit // 10), 10)
+    decimal = f".{tenth}" if tenth else ""
+    return f"{whole:,}{decimal}{unit_name}"
+
+
+def build_chart(history):
+    """月ごとの支出から、棒グラフを描くための座標を計算する。"""
+    step = choose_tick_step(max(row["total"] for row in history))
+    axis_max = step * CHART_TICKS
+
+    def to_y(amount):
+        """金額を、SVGの縦の位置に直す。"""
+        return round(CHART_BOTTOM - (CHART_BOTTOM - CHART_TOP) * amount / axis_max, 1)
+
+    slot_width = (CHART_WIDTH - CHART_LEFT) / len(history)  # 1か月分の横幅
+    bars = []
+    for index, row in enumerate(history):
+        height = round(CHART_BOTTOM - to_y(row["total"]), 1)
+        if row["total"] > 0:
+            height = max(height, CHART_MIN_BAR_HEIGHT)
+        bars.append(
+            {
+                **row,
+                "center": round(CHART_LEFT + slot_width * (index + 0.5), 1),
+                "y": round(CHART_BOTTOM - height, 1),
+                "height": height,
+                "label": format_chart_amount(row["total"]),
+                # 年は、左端と1月にだけ書く
+                "show_year": index == 0 or row["month"].month == 1,
+            }
+        )
+    ticks = [
+        {"label": format_chart_amount(step * n), "y": to_y(step * n)}
+        for n in range(CHART_TICKS + 1)
+    ]
+    return {
+        "width": CHART_WIDTH,
+        "left": CHART_LEFT,
+        "bottom": CHART_BOTTOM,
+        "bar_width": CHART_BAR_WIDTH,
+        "bars": bars,
+        "ticks": ticks,
+    }
+
+
 # ---- アプリと画面 ----
 
 
@@ -350,7 +494,7 @@ def create_app(database=None, get_today=date.today):
 
     @app.get("/")
     def index():
-        """契約中の一覧、月額の合計、カテゴリごとの内訳、解約済みの一覧。
+        """契約中の一覧、月額の合計、カテゴリごとの内訳、支出の推移と予測、解約済みの一覧。
 
         契約中は次の更新日の早い順、解約済みは解約日の新しい順に並べる。
         """
@@ -359,15 +503,19 @@ def create_app(database=None, get_today=date.today):
         rows = get_db().execute(
             "SELECT * FROM subscriptions ORDER BY cancelled_date DESC, id DESC"
         ).fetchall()
-        # 合計、内訳、次の更新日は、契約中のものだけで計算する
+        # 合計、内訳、次の更新日、来月の予測は、契約中のものだけで計算する
         active = [row for row in rows if not row["cancelled_date"]]
         cancelled = [row for row in rows if row["cancelled_date"]]
+        today = get_today()
         return render_template(
             "index.html",
-            subscriptions=add_renewal_info(active, get_today()),
+            subscriptions=add_renewal_info(active, today),
             cancelled=cancelled,
             monthly_total=calculate_monthly_total(active),
             breakdown=calculate_category_breakdown(active),
+            # 推移には、解約済みのものの解約日までの支払いも入れる
+            chart=build_chart(calculate_spending_history(rows, today)),
+            forecast=calculate_forecast(active, today),
             # 年額のものが1件でもあれば、月額に換算したことを画面で説明する
             has_yearly=any(row["cycle"] == "年額" for row in active),
         )
